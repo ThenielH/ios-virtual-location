@@ -45,6 +45,9 @@ struct SettingsView: View {
             .sheet(isPresented: $showOnboarding) {
                 OnboardingView()
             }
+            .onDisappear {
+                resetCopyTask?.cancel()
+            }
         }
     }
 
@@ -248,21 +251,21 @@ struct SettingsView: View {
             }
 
             DisclosureGroup("How do I refresh after 7 days?") {
-                Text("Free Apple ID apps expire every 7 days. Plug your iPhone into your PC, open iloader, and import PinLock.ipa again. Your pairing file, WireGuard tunnel, and saved places remain intact.")
+                Text("Apps signed with a free Apple ID expire every 7 days (paid Apple Developer accounts last 1 year). Plug your iPhone into your PC and re-import PinLock.ipa using your sideloader (e.g. iLoader). Your pairing file, WireGuard tunnel, and saved places remain intact.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
             }
 
             DisclosureGroup("How do I completely turn off PinLock?") {
-                Text("1. Open PinLock and tap Reset (wait for Real GPS to appear).\n2. Swipe PinLock closed in the iOS App Switcher.\n3. Open the WireGuard app and switch PinLock OFF.\n\nIf you jumped across countries and Apple Maps looks slow to update indoors, step near a window or toggle Airplane Mode ON for 5 seconds, then back OFF. If needed, turn WireGuard back ON and tap Force Reset GPS to Real Location above.")
+                Text("1. Open PinLock and tap Reset (wait for Real GPS to appear).\n2. Swipe PinLock closed in the iOS App Switcher.\n3. Open the WireGuard app and switch PinLock OFF.\n\nPinLock performs a clean GPS reset without injecting old cached coordinates. If you are indoors with weak GPS/Wi-Fi and Apple Maps or Find My takes a moment to re-lock below 100 m accuracy, tap Refresh, step near a window, or toggle Airplane Mode ON for 5 seconds then OFF. If needed, turn WireGuard back ON and tap Force Reset GPS to Real Location above.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
             }
 
-            DisclosureGroup("How do I uninstall PinLock from iPhone & PC?") {
-                Text("On iPhone: First reset your location in PinLock while WireGuard is ON. Next, open WireGuard and swipe left to delete the PinLock tunnel (and delete WireGuard if you no longer use it). Then delete the PinLock app from your Home Screen (this also removes its pairing file and cached offline image), remove your burner Apple ID profile in Settings → General → VPN & Device Management, and optionally turn Developer Mode OFF in Settings → Privacy & Security.\n\nOn PC (Windows/Mac): Delete PinLock.ipa, PinLock-Setup, and any backup PinLock.rppairing file, then optionally sign out of and uninstall iLoader (and Apple Devices on Windows).")
+            DisclosureGroup("How do I uninstall PinLock from iPhone & Windows PC?") {
+                Text("On iPhone: First reset your location in PinLock while WireGuard is ON. Next, open WireGuard and swipe left to delete the PinLock tunnel (and delete WireGuard if you no longer use it). Then delete the PinLock app from your Home Screen (this also removes its pairing file and cached offline image), remove the developer profile for the Apple ID you used to sign PinLock in Settings → General → VPN & Device Management, and optionally turn Developer Mode OFF in Settings → Privacy & Security.\n\nOn Windows PC: Delete PinLock.ipa, PinLock-Setup.exe, and any backup PinLock.rppairing file, then optionally sign out of and uninstall your sideloader (e.g. iLoader) and Apple Devices.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)

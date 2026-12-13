@@ -21,6 +21,7 @@ struct ContentView: View {
 
     @State private var pendingTapTask: Task<Void, Never>?
     @State private var cameraIdleTask: Task<Void, Never>?
+    @State private var searchTask: Task<Void, Never>?
     @State private var isCameraMoving = false
     @State private var lastTapTimestamp: Date = .distantPast
     @State private var lastCommittedTapTime: Date = .distantPast
@@ -171,6 +172,11 @@ struct ContentView: View {
             if !store.isReadyToLock && !store.hasSeenOnboarding {
                 activeSheet = .onboarding
             }
+        }
+        .onDisappear {
+            pendingTapTask?.cancel()
+            cameraIdleTask?.cancel()
+            searchTask?.cancel()
         }
         .onChange(of: store.liveCoordinateVersion) { _, _ in
             centerInitiallyIfNeeded()
@@ -458,26 +464,29 @@ struct ContentView: View {
         }
     }
 
+    private func regionForCoordinate(
+        _ coord: CLLocationCoordinate2D,
+        meters: CLLocationDistance = 3000
+    ) -> MKCoordinateRegion {
+        let clampedLat = min(max(coord.latitude, -89.95), 89.95)
+        let center = CLLocationCoordinate2D(latitude: clampedLat, longitude: coord.longitude)
+        return MKCoordinateRegion(
+            center: center,
+            latitudinalMeters: meters,
+            longitudinalMeters: meters
+        )
+    }
+
     private func centerInitiallyIfNeeded() {
         guard !hasCenteredInitially else { return }
         if let locked = lockedCoordinate {
             hasCenteredInitially = true
             selectedCoord = locked
-            cameraPosition = .region(
-                MKCoordinateRegion(
-                    center: locked,
-                    span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)
-                )
-            )
+            cameraPosition = .region(regionForCoordinate(locked))
             store.resolvePlaceName(for: locked)
         } else if let live = store.liveCoordinate {
             hasCenteredInitially = true
-            cameraPosition = .region(
-                MKCoordinateRegion(
-                    center: live,
-                    span: MKCoordinateSpan(latitudeDelta: 0.025, longitudeDelta: 0.025)
-                )
-            )
+            cameraPosition = .region(regionForCoordinate(live, meters: 2500))
         }
     }
 
@@ -491,11 +500,7 @@ struct ContentView: View {
         }
         store.keepAlive.requestLocationPermission()
         if let live = store.liveCoordinate {
-            let region = MKCoordinateRegion(
-                center: live,
-                span: MKCoordinateSpan(latitudeDelta: 0.025, longitudeDelta: 0.025)
-            )
-            animateCamera(to: .region(region))
+            animateCamera(to: .region(regionForCoordinate(live, meters: 2500)))
             store.showToast("Centered on Location", icon: "location.fill", style: .info)
         } else {
             animateCamera(to: .userLocation(fallback: .automatic))
@@ -597,6 +602,7 @@ struct ContentView: View {
             return
         }
 
+        searchTask?.cancel()
         isSearching = true
         hasSearchedWithNoResults = false
         searchCompleter.suggestions = []
@@ -605,13 +611,13 @@ struct ContentView: View {
         if let visibleRegion {
             request.region = visibleRegion
         }
-        MKLocalSearch(request: request).start { response, _ in
-            Task { @MainActor in
-                isSearching = false
-                let items = response?.mapItems ?? []
-                searchResults = items
-                hasSearchedWithNoResults = items.isEmpty
-            }
+        searchTask = Task { @MainActor in
+            let response = try? await MKLocalSearch(request: request).start()
+            guard !Task.isCancelled else { return }
+            isSearching = false
+            let items = response?.mapItems ?? []
+            searchResults = items
+            hasSearchedWithNoResults = items.isEmpty
         }
     }
 
@@ -657,11 +663,7 @@ struct ContentView: View {
         hasCenteredInitially = true
         selectedCoord = coord
         store.resolvePlaceName(for: coord, knownName: placeName)
-        let region = MKCoordinateRegion(
-            center: coord,
-            span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)
-        )
-        animateCamera(to: .region(region))
+        animateCamera(to: .region(regionForCoordinate(coord)))
     }
 
     private func animateCamera(to position: MapCameraPosition) {

@@ -191,7 +191,11 @@ impl WgReflectorHandle {
                         let Ok((n, peer)) = recv else {
                             continue;
                         };
-                        last_peer = Some(peer);
+                        let peer_changed = last_peer != Some(peer);
+                        if peer_changed {
+                            logged_handshake = false;
+                            last_peer = Some(peer);
+                        }
                         handle_udp_datagram(
                             &socket,
                             &mut tunn,
@@ -405,6 +409,133 @@ mod tests {
                 assert_eq!(&reflected[20..40], &outbound[20..40]);
             }
             other => panic!("unexpected decapsulate result: {other:?}"),
+        }
+
+        reflector.stop().await;
+    }
+
+    #[tokio::test]
+    async fn boringtun_reflector_recovers_after_client_reconnect_from_new_port() {
+        let bundle = WgKeyBundle::generate();
+        let reflector = WgReflectorHandle::start(bundle.clone(), 0)
+            .await
+            .expect("reflector failed to bind");
+        let server_addr: SocketAddr = format!("127.0.0.1:{}", reflector.port).parse().unwrap();
+
+        let mut enc_buf = vec![0u8; 2048];
+        let mut dec_buf = vec![0u8; 2048];
+        let mut rx_buf = vec![0u8; 2048];
+
+        // Session 1: complete handshake and reflect one packet from client socket 1.
+        {
+            let mut client_tunn = Tunn::new(
+                bundle.decode_client_private().unwrap(),
+                bundle.decode_server_public().unwrap(),
+                None,
+                None,
+                1,
+                None,
+            );
+            let client_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+
+            if let TunnResult::WriteToNetwork(init) =
+                client_tunn.format_handshake_initiation(&mut enc_buf, false)
+            {
+                client_sock.send_to(init, server_addr).await.unwrap();
+            } else {
+                panic!("expected HandshakeInit in session 1");
+            }
+
+            let (n, _) =
+                tokio::time::timeout(Duration::from_secs(2), client_sock.recv_from(&mut rx_buf))
+                    .await
+                    .expect("session 1 handshake response timed out")
+                    .unwrap();
+            if let TunnResult::WriteToNetwork(keepalive) =
+                client_tunn.decapsulate(None, &rx_buf[..n], &mut dec_buf)
+            {
+                client_sock.send_to(keepalive, server_addr).await.unwrap();
+            } else {
+                panic!("expected keepalive in session 1");
+            }
+
+            let outbound = make_ipv4_tcp_syn([10, 7, 0, 2], [10, 7, 0, 1]);
+            if let TunnResult::WriteToNetwork(wire) = client_tunn.encapsulate(&outbound, &mut enc_buf)
+            {
+                client_sock.send_to(wire, server_addr).await.unwrap();
+            } else {
+                panic!("expected WriteToNetwork in session 1");
+            }
+
+            let (n, _) =
+                tokio::time::timeout(Duration::from_secs(2), client_sock.recv_from(&mut rx_buf))
+                    .await
+                    .expect("session 1 reflected packet timed out")
+                    .unwrap();
+            match client_tunn.decapsulate(None, &rx_buf[..n], &mut dec_buf) {
+                TunnResult::WriteToTunnelV4(reflected, src_ip) => {
+                    assert_eq!(src_ip, std::net::Ipv4Addr::new(10, 7, 0, 1));
+                    assert_eq!(&reflected[20..40], &outbound[20..40]);
+                }
+                other => panic!("unexpected session 1 decapsulate result: {other:?}"),
+            }
+        }
+
+        // Session 2: fresh Tunn + fresh ephemeral UDP port (simulating iOS recreating utun4).
+        {
+            let mut client_tunn = Tunn::new(
+                bundle.decode_client_private().unwrap(),
+                bundle.decode_server_public().unwrap(),
+                None,
+                None,
+                2,
+                None,
+            );
+            let client_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+
+            if let TunnResult::WriteToNetwork(init) =
+                client_tunn.format_handshake_initiation(&mut enc_buf, false)
+            {
+                client_sock.send_to(init, server_addr).await.unwrap();
+            } else {
+                panic!("expected HandshakeInit in session 2");
+            }
+
+            let (n, _) =
+                tokio::time::timeout(Duration::from_secs(2), client_sock.recv_from(&mut rx_buf))
+                    .await
+                    .expect("session 2 handshake response timed out")
+                    .unwrap();
+            if let TunnResult::WriteToNetwork(keepalive) =
+                client_tunn.decapsulate(None, &rx_buf[..n], &mut dec_buf)
+            {
+                client_sock.send_to(keepalive, server_addr).await.unwrap();
+            } else {
+                panic!("expected keepalive in session 2");
+            }
+
+            let outbound = make_ipv4_tcp_syn([10, 7, 0, 2], [10, 7, 0, 1]);
+            if let TunnResult::WriteToNetwork(wire) = client_tunn.encapsulate(&outbound, &mut enc_buf)
+            {
+                client_sock.send_to(wire, server_addr).await.unwrap();
+            } else {
+                panic!("expected WriteToNetwork in session 2");
+            }
+
+            let (n, _) =
+                tokio::time::timeout(Duration::from_secs(2), client_sock.recv_from(&mut rx_buf))
+                    .await
+                    .expect("session 2 reflected packet timed out")
+                    .unwrap();
+            match client_tunn.decapsulate(None, &rx_buf[..n], &mut dec_buf) {
+                TunnResult::WriteToTunnelV4(reflected, src_ip) => {
+                    assert_eq!(src_ip, std::net::Ipv4Addr::new(10, 7, 0, 1));
+                    assert_eq!(&reflected[12..16], &[10, 7, 0, 1]);
+                    assert_eq!(&reflected[16..20], &[10, 7, 0, 2]);
+                    assert_eq!(&reflected[20..40], &outbound[20..40]);
+                }
+                other => panic!("unexpected session 2 decapsulate result: {other:?}"),
+            }
         }
 
         reflector.stop().await;

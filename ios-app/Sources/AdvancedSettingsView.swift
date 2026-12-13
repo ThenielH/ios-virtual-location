@@ -7,6 +7,7 @@ struct AdvancedSettingsView: View {
     @State private var rpPortInput = "49152"
     @State private var useInternalWG = true
     @State private var copiedLogs = false
+    @State private var didAppear = false
     @State private var resetLogsTask: Task<Void, Never>?
     @FocusState private var focusedField: Field?
 
@@ -24,9 +25,17 @@ struct AdvancedSettingsView: View {
         .navigationTitle("Advanced & Diagnostics")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            didAppear = false
             deviceIPInput = store.status.device_ip
             rpPortInput = String(store.status.rp_port)
             useInternalWG = store.status.use_internal_wg
+            store.isViewingDiagnostics = true
+            store.refreshLogsNow()
+            didAppear = true
+        }
+        .onDisappear {
+            store.isViewingDiagnostics = false
+            resetLogsTask?.cancel()
         }
         .onChange(of: store.status.rp_port) { _, newPort in
             rpPortInput = String(newPort)
@@ -110,6 +119,7 @@ struct AdvancedSettingsView: View {
                 Text("External Loopback VPN").tag(false)
             }
             .onChange(of: useInternalWG) { _, newValue in
+                guard didAppear, newValue != store.status.use_internal_wg else { return }
                 store.setTunnelConfig(deviceIP: deviceIPInput, useInternalWG: newValue)
             }
 

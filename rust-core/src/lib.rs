@@ -150,28 +150,11 @@ pub extern "C" fn pinlock_reset_location() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn pinlock_reset_location_with_anchor(
-    lat: f64,
-    lng: f64,
-    has_anchor: i32,
+    _lat: f64,
+    _lng: f64,
+    _has_anchor: i32,
 ) -> i32 {
-    let anchor = if has_anchor != 0
-        && lat.is_finite()
-        && lng.is_finite()
-        && (-90.0..=90.0).contains(&lat)
-        && (-180.0..=180.0).contains(&lng)
-    {
-        Some((lat, lng))
-    } else {
-        None
-    };
-
-    match engine().and_then(|e| e.reset_location_with_anchor(anchor)) {
-        Ok(()) => 0,
-        Err(err) => {
-            log_info(format!("reset_location_with_anchor error: {err}"));
-            -1
-        }
-    }
+    pinlock_reset_location()
 }
 
 #[no_mangle]

@@ -72,6 +72,8 @@ struct BottomActionCard: View {
                 errorCallout
             } else if store.status.state == "reconnecting" {
                 reconnectingCallout
+            } else if store.status.state == "idle" && store.showRealFixRecoveryHint {
+                realFixRecoveryCallout
             }
 
             if let coord = selectedCoord {
@@ -82,6 +84,9 @@ struct BottomActionCard: View {
         }
         .padding(PinLockDesign.Spacing.medium)
         .pinLockGlassSurface(cornerRadius: PinLockDesign.Radius.card)
+        .onDisappear {
+            copyFeedbackTask?.cancel()
+        }
     }
 
     private var emptySelectionHeader: some View {
@@ -265,6 +270,25 @@ struct BottomActionCard: View {
                 .font(.footnote)
                 .foregroundStyle(.primary)
             Spacer()
+        }
+        .padding(PinLockDesign.Spacing.small)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: PinLockDesign.Radius.control))
+    }
+
+    private var realFixRecoveryCallout: some View {
+        HStack(spacing: PinLockDesign.Spacing.xSmall) {
+            Image(systemName: "location.magnifyingglass")
+                .foregroundStyle(.orange)
+            Text(store.realFixRecoveryMessage)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Refresh") {
+                onUIInteraction()
+                store.refreshRealLocation()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
         .padding(PinLockDesign.Spacing.small)
         .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: PinLockDesign.Radius.control))

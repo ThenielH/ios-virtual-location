@@ -13,9 +13,7 @@ struct PinLockApp: App {
                     await store.runPollingLoop()
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active {
-                        store.handleSceneActive()
-                    }
+                    store.handleScenePhaseChange(phase == .active)
                 }
         }
     }

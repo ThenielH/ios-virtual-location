@@ -88,7 +88,7 @@ struct SharedState {
 
 enum EngineCmd {
     Lock { lat: f64, lng: f64 },
-    Reset { anchor: Option<(f64, f64)> },
+    Reset,
     Heartbeat,
 }
 
@@ -334,46 +334,37 @@ impl PinLockEngine {
         let keys = self.wg_keys.clone();
         let wg_handle = self.wg_handle.clone();
         let shared = self.shared.clone();
-        self.rt
-            .block_on(async move { start_wg_inner(keys, wg_handle, shared).await })
+        self.rt.spawn(async move {
+            if let Err(e) = start_wg_inner(keys, wg_handle, shared).await {
+                log_info(format!("WireGuard start error: {e}"));
+            }
+        });
+        Ok(())
     }
 
     pub fn stop_wg(&self) -> Result<(), String> {
         let wg_handle = self.wg_handle.clone();
         let shared = self.shared.clone();
-        self.rt.block_on(async move {
+        self.rt.spawn(async move {
             stop_wg_inner(wg_handle, shared).await;
         });
         Ok(())
     }
 
     pub fn lock_location(&self, lat: f64, lng: f64) -> Result<(), String> {
-        if !lat.is_finite()
-            || !lng.is_finite()
-            || !(-90.0..=90.0).contains(&lat)
-            || !(-180.0..=180.0).contains(&lng)
-        {
-            return Err("invalid GPS coordinates".to_string());
-        }
+        let (clean_lat, clean_lng) = validate_coordinates(lat, lng)?;
         if !self.has_pairing_file() {
             return Err("pairing file not imported yet".to_string());
         }
         self.cmd_tx
-            .send(EngineCmd::Lock { lat, lng })
+            .send(EngineCmd::Lock {
+                lat: clean_lat,
+                lng: clean_lng,
+            })
             .map_err(|_| "engine supervisor stopped".to_string())
     }
 
     pub fn reset_location(&self) -> Result<(), String> {
-        self.reset_location_with_anchor(None)
-    }
-
-    pub fn reset_location_with_anchor(&self, anchor: Option<(f64, f64)>) -> Result<(), String> {
-        let valid_anchor = anchor.filter(|(lat, lng)| {
-            lat.is_finite()
-                && lng.is_finite()
-                && (-90.0..=90.0).contains(lat)
-                && (-180.0..=180.0).contains(lng)
-        });
         update_status(
             &self.shared,
             "resetting",
@@ -382,10 +373,12 @@ impl PinLockEngine {
             None,
         );
         self.cmd_tx
-            .send(EngineCmd::Reset {
-                anchor: valid_anchor,
-            })
+            .send(EngineCmd::Reset)
             .map_err(|_| "engine supervisor stopped".to_string())
+    }
+
+    pub fn reset_location_with_anchor(&self, _anchor: Option<(f64, f64)>) -> Result<(), String> {
+        self.reset_location()
     }
 
     pub fn nudge_reconnect(&self) -> Result<(), String> {
@@ -482,6 +475,7 @@ async fn pair_remote_on_device(data_dir: PathBuf, cfg: PersistedConfig) -> Resul
         .await
         .map_err(|_| format!("Timed out connecting to {addr} (ensure WireGuard is ON)"))?
         .map_err(|e| format!("Cannot connect to {addr}: {e}"))?;
+    let _ = stream.set_nodelay(true);
 
     let mut client = RemotePairingClient::new(RpPairingSocket::new(stream), "PinLock");
     let mut rp_file = RpPairingFile::generate("PinLock");
@@ -584,6 +578,19 @@ pub fn reconnect_backoff_secs(attempt: u32) -> u64 {
     }
 }
 
+pub fn validate_coordinates(lat: f64, lng: f64) -> Result<(f64, f64), String> {
+    if !lat.is_finite()
+        || !lng.is_finite()
+        || !(-90.0..=90.0).contains(&lat)
+        || !(-180.0..=180.0).contains(&lng)
+    {
+        return Err("invalid GPS coordinates".to_string());
+    }
+    let clean_lat = if lat == 0.0 { 0.0 } else { lat };
+    let clean_lng = if lng == 0.0 { 0.0 } else { lng };
+    Ok((clean_lat, clean_lng))
+}
+
 pub fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     const EARTH_RADIUS_KM: f64 = 6371.0;
     let d_lat = (lat2 - lat1).to_radians();
@@ -592,30 +599,6 @@ pub fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
         + lat1.to_radians().cos() * lat2.to_radians().cos() * (d_lng / 2.0).sin().powi(2);
     let c = 2.0 * a.sqrt().min(1.0).asin();
     EARTH_RADIUS_KM * c
-}
-
-pub fn should_prime_anchor(
-    locked: Option<(f64, f64)>,
-    anchor: Option<(f64, f64)>,
-) -> Option<(f64, f64)> {
-    let (a_lat, a_lng) = anchor?;
-    if !a_lat.is_finite()
-        || !a_lng.is_finite()
-        || !(-90.0..=90.0).contains(&a_lat)
-        || !(-180.0..=180.0).contains(&a_lng)
-    {
-        return None;
-    }
-    match locked {
-        None => Some((a_lat, a_lng)),
-        Some((l_lat, l_lng)) => {
-            if haversine_km(l_lat, l_lng, a_lat, a_lng) > 0.05 {
-                Some((a_lat, a_lng))
-            } else {
-                None
-            }
-        }
-    }
 }
 
 fn current_config(shared: &Arc<Mutex<SharedState>>) -> PersistedConfig {
@@ -631,21 +614,11 @@ async fn perform_one_shot_reset(
     wg_keys: WgKeyBundle,
     wg_handle: Arc<AsyncMutex<Option<WgReflectorHandle>>>,
     shared: Arc<Mutex<SharedState>>,
-    cur_target: Option<(f64, f64)>,
-    anchor: Option<(f64, f64)>,
 ) {
     update_status(&shared, "resetting", "Clearing simulated location...", None, None);
     let res = timeout(
         Duration::from_secs(15),
-        one_shot_clear(
-            data_dir,
-            cfg,
-            wg_keys,
-            wg_handle,
-            shared.clone(),
-            cur_target,
-            anchor,
-        ),
+        one_shot_clear(data_dir, cfg, wg_keys, wg_handle, shared.clone()),
     )
     .await;
 
@@ -693,7 +666,7 @@ async fn supervisor_loop(
                 Some(EngineCmd::Lock { lat, lng }) => {
                     target = Some((lat, lng));
                 }
-                Some(EngineCmd::Reset { anchor }) => {
+                Some(EngineCmd::Reset) => {
                     let cfg = current_config(&shared);
                     perform_one_shot_reset(
                         data_dir.clone(),
@@ -701,8 +674,6 @@ async fn supervisor_loop(
                         wg_keys.clone(),
                         wg_handle.clone(),
                         shared.clone(),
-                        None,
-                        anchor,
                     )
                     .await;
                 }
@@ -714,14 +685,11 @@ async fn supervisor_loop(
             continue;
         }
 
-        let prev_target = target;
-        let mut pending_reset_anchor: Option<(f64, f64)> = None;
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 EngineCmd::Lock { lat, lng } => target = Some((lat, lng)),
-                EngineCmd::Reset { anchor } => {
+                EngineCmd::Reset => {
                     target = None;
-                    pending_reset_anchor = anchor;
                 }
                 EngineCmd::Heartbeat => {}
             }
@@ -736,8 +704,6 @@ async fn supervisor_loop(
                 wg_keys.clone(),
                 wg_handle.clone(),
                 shared.clone(),
-                prev_target,
-                pending_reset_anchor,
             )
             .await;
             continue;
@@ -785,8 +751,7 @@ async fn supervisor_loop(
                         consecutive_failures,
                     );
                 }
-                let wait_out = wait_or_cancel(Duration::from_secs(delay), &mut cmd_rx, target).await;
-                target = wait_out.target;
+                target = wait_or_cancel(Duration::from_secs(delay), &mut cmd_rx, target).await;
                 if target.is_none() {
                     consecutive_failures = 0;
                     perform_one_shot_reset(
@@ -795,8 +760,6 @@ async fn supervisor_loop(
                         wg_keys.clone(),
                         wg_handle.clone(),
                         shared.clone(),
-                        Some((lat, lng)),
-                        wait_out.reset_anchor,
                     )
                     .await;
                 }
@@ -814,7 +777,7 @@ async fn supervisor_loop(
         )
         .await
         {
-            SessionOutcome::ResetRequested { cleared, anchor } => {
+            SessionOutcome::ResetRequested { cleared } => {
                 target = None;
                 consecutive_failures = 0;
                 if cleared {
@@ -826,8 +789,6 @@ async fn supervisor_loop(
                         wg_keys.clone(),
                         wg_handle.clone(),
                         shared.clone(),
-                        Some((lat, lng)),
-                        anchor,
                     )
                     .await;
                 }
@@ -875,9 +836,7 @@ async fn supervisor_loop(
                             consecutive_failures,
                         );
                     }
-                    let wait_out =
-                        wait_or_cancel(Duration::from_secs(delay), &mut cmd_rx, target).await;
-                    target = wait_out.target;
+                    target = wait_or_cancel(Duration::from_secs(delay), &mut cmd_rx, target).await;
                     if target.is_none() {
                         consecutive_failures = 0;
                         perform_one_shot_reset(
@@ -886,8 +845,6 @@ async fn supervisor_loop(
                             wg_keys.clone(),
                             wg_handle.clone(),
                             shared.clone(),
-                            latest_target,
-                            wait_out.reset_anchor,
                         )
                         .await;
                     }
@@ -898,10 +855,7 @@ async fn supervisor_loop(
 }
 
 enum SessionOutcome {
-    ResetRequested {
-        cleared: bool,
-        anchor: Option<(f64, f64)>,
-    },
+    ResetRequested { cleared: bool },
     Disconnected {
         err: String,
         latest_target: Option<(f64, f64)>,
@@ -910,25 +864,17 @@ enum SessionOutcome {
     ChannelClosed,
 }
 
-struct WaitOutcome {
-    target: Option<(f64, f64)>,
-    reset_anchor: Option<(f64, f64)>,
-}
-
 async fn wait_or_cancel(
     dur: Duration,
     cmd_rx: &mut mpsc::UnboundedReceiver<EngineCmd>,
     mut target: Option<(f64, f64)>,
-) -> WaitOutcome {
+) -> Option<(f64, f64)> {
     let sleep = tokio::time::sleep(dur);
     tokio::pin!(sleep);
     loop {
         tokio::select! {
             _ = &mut sleep => {
-                return WaitOutcome {
-                    target,
-                    reset_anchor: None,
-                };
+                return target;
             }
             cmd = cmd_rx.recv() => {
                 match cmd {
@@ -937,22 +883,10 @@ async fn wait_or_cancel(
                     }
                     Some(EngineCmd::Heartbeat) => {
                         // Cut backoff short on network change or foreground return.
-                        return WaitOutcome {
-                            target,
-                            reset_anchor: None,
-                        };
+                        return target;
                     }
-                    Some(EngineCmd::Reset { anchor }) => {
-                        return WaitOutcome {
-                            target: None,
-                            reset_anchor: anchor,
-                        };
-                    }
-                    None => {
-                        return WaitOutcome {
-                            target: None,
-                            reset_anchor: None,
-                        };
+                    Some(EngineCmd::Reset) | None => {
+                        return None;
                     }
                 }
             }
@@ -994,6 +928,7 @@ async fn open_remote_pairing_rsd(
         .await
         .map_err(|_| format!("Timed out connecting to {rp_addr} (check WireGuard + rp_port)"))?
         .map_err(|e| format!("Cannot connect to {rp_addr}: {e}"))?;
+    let _ = rp_stream.set_nodelay(true);
 
     let mut rp_client = RemotePairingClient::new(RpPairingSocket::new(rp_stream), "PinLock");
 
@@ -1018,6 +953,7 @@ async fn open_remote_pairing_rsd(
         .await
         .map_err(|_| format!("Timed out connecting to CDTunnel port {tunnel_port}"))?
         .map_err(|e| format!("CDTunnel TCP connect failed: {e}"))?;
+    let _ = tunnel_stream.set_nodelay(true);
 
     let cd_tunnel = timeout(
         Duration::from_secs(10),
@@ -1304,22 +1240,44 @@ async fn run_location_session(
 ) -> SessionOutcome {
     let (mut cur_lat, mut cur_lng) = initial_target;
 
-    let (_tunnel_guard, mut remote) = match connect_location_client(
+    let connect_fut = connect_location_client(
         data_dir,
         cfg,
         shared.clone(),
         cur_lat,
         cur_lng,
         attempt,
-    )
-    .await
-    {
-        Ok(r) => r,
-        Err(err) => {
-            return SessionOutcome::Disconnected {
-                err,
-                latest_target: Some((cur_lat, cur_lng)),
-                was_locked: false,
+    );
+    tokio::pin!(connect_fut);
+
+    let (_tunnel_guard, mut remote) = loop {
+        tokio::select! {
+            res = &mut connect_fut => {
+                match res {
+                    Ok(r) => break r,
+                    Err(err) => {
+                        return SessionOutcome::Disconnected {
+                            err,
+                            latest_target: Some((cur_lat, cur_lng)),
+                            was_locked: false,
+                        };
+                    }
+                }
+            }
+            cmd = cmd_rx.recv() => {
+                match cmd {
+                    Some(EngineCmd::Lock { lat, lng }) => {
+                        cur_lat = lat;
+                        cur_lng = lng;
+                    }
+                    Some(EngineCmd::Reset) => {
+                        return SessionOutcome::ResetRequested { cleared: false };
+                    }
+                    Some(EngineCmd::Heartbeat) => {}
+                    None => {
+                        return SessionOutcome::ChannelClosed;
+                    }
+                }
             }
         }
     };
@@ -1448,23 +1406,17 @@ async fn run_location_session(
                             },
                         }
                     }
-                    Some(EngineCmd::Reset { anchor }) => {
+                    Some(EngineCmd::Reset) => {
                         update_status(&shared, "resetting", "Clearing simulated location...", None, None);
-                        log_info("Clearing simulated location...");
-                        let cleared = match clear_location_cleanly(
-                            &mut loc_sim,
-                            Some((cur_lat, cur_lng)),
-                            anchor,
-                        )
-                        .await
-                        {
+                        let cleared = match clear_location_cleanly(&mut loc_sim).await {
                             Ok(()) => true,
                             Err(e) => {
                                 log_info(format!("Active clear failed ({e}); will retry via one-shot reset"));
                                 false
                             }
                         };
-                        return SessionOutcome::ResetRequested { cleared, anchor };
+                        drop(remote);
+                        return SessionOutcome::ResetRequested { cleared };
                     }
                     None => {
                         let _ = timeout(Duration::from_secs(2), loc_sim.clear()).await;
@@ -1478,28 +1430,18 @@ async fn run_location_session(
 
 async fn clear_location_cleanly<R: ReadWrite>(
     loc_sim: &mut LocationSimulationClient<'_, R>,
-    cur_target: Option<(f64, f64)>,
-    anchor: Option<(f64, f64)>,
 ) -> Result<(), String> {
-    if let Some((a_lat, a_lng)) = should_prime_anchor(cur_target, anchor) {
-        log_info("Priming real-area coordinates before clearing simulation...");
-        for settle_ms in [750u64, 750, 500] {
-            let _ = timeout(Duration::from_secs(4), loc_sim.set(a_lat, a_lng)).await;
-            tokio::time::sleep(Duration::from_millis(settle_ms)).await;
-        }
-    } else {
-        log_info("Clearing simulated location (no real-area anchor available)...");
-    }
+    log_info("Clearing simulated location...");
 
     timeout(Duration::from_secs(5), loc_sim.clear())
         .await
         .map_err(|_| "Timed out clearing simulated location".to_string())?
         .map_err(|e| format!("Failed clearing simulated location: {e:?}"))?;
 
-    // Allow CoreLocation/dtservicehub to flush, then send an idempotent second clear before closing.
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // Allow CoreLocation/dtservicehub to flush, then send an idempotent confirmation clear before closing.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     let _ = timeout(Duration::from_secs(3), loc_sim.clear()).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
     Ok(())
 }
 
@@ -1509,8 +1451,6 @@ async fn one_shot_clear(
     wg_keys: WgKeyBundle,
     wg_handle: Arc<AsyncMutex<Option<WgReflectorHandle>>>,
     shared: Arc<Mutex<SharedState>>,
-    cur_target: Option<(f64, f64)>,
-    anchor: Option<(f64, f64)>,
 ) -> Result<(), String> {
     if cfg.use_internal_wg {
         let _ = start_wg_inner(wg_keys, wg_handle, shared).await;
@@ -1536,7 +1476,9 @@ async fn one_shot_clear(
     let mut loc_sim = LocationSimulationClient::new(&mut remote)
         .await
         .map_err(|e| format!("{e:?}"))?;
-    clear_location_cleanly(&mut loc_sim, cur_target, anchor).await?;
+    clear_location_cleanly(&mut loc_sim).await?;
+    drop(remote);
+    drop(guard);
     log_info("Cleared remote location simulation");
     Ok(())
 }
@@ -1572,33 +1514,44 @@ mod tests {
     }
 
     #[test]
-    fn haversine_distance_sanity() {
-        let tokyo = (35.6762, 139.6503);
-        let london = (51.5072, -0.1276);
-        let sf = (37.7749, -122.4194);
+    fn validate_coordinates_worldwide_and_bounds() {
+        assert_eq!(validate_coordinates(0.0, 0.0), Ok((0.0, 0.0)));
+        let (nlat, nlng) = validate_coordinates(-0.0, -0.0).unwrap();
+        assert!(!nlat.is_sign_negative() && !nlng.is_sign_negative());
+        assert_eq!(validate_coordinates(90.0, 0.0), Ok((90.0, 0.0)));
+        assert_eq!(validate_coordinates(-90.0, 180.0), Ok((-90.0, 180.0)));
+        assert_eq!(validate_coordinates(0.0, -180.0), Ok((0.0, -180.0)));
+        assert_eq!(validate_coordinates(-33.8688, 151.2093), Ok((-33.8688, 151.2093)));
+        assert_eq!(validate_coordinates(-54.8019, -68.3030), Ok((-54.8019, -68.3030)));
 
-        assert!(haversine_km(tokyo.0, tokyo.1, tokyo.0, tokyo.1) < 0.001);
-        assert!(haversine_km(tokyo.0, tokyo.1, london.0, london.1) > 9000.0);
-        assert!(haversine_km(tokyo.0, tokyo.1, sf.0, sf.1) > 8000.0);
-
-        let nearby = (35.6852, 139.6503);
-        let km = haversine_km(tokyo.0, tokyo.1, nearby.0, nearby.1);
-        assert!((0.8..=1.2).contains(&km));
+        assert!(validate_coordinates(f64::NAN, 0.0).is_err());
+        assert!(validate_coordinates(0.0, f64::INFINITY).is_err());
+        assert!(validate_coordinates(90.0001, 0.0).is_err());
+        assert!(validate_coordinates(-90.0001, 0.0).is_err());
+        assert!(validate_coordinates(0.0, 180.0001).is_err());
+        assert!(validate_coordinates(0.0, -180.0001).is_err());
     }
 
     #[test]
-    fn should_prime_anchor_triggers_when_moved_from_real_area() {
-        let tokyo = (35.6762, 139.6503);
-        let one_km_away = (35.6852, 139.6503);
-        let twenty_m_away = (35.67625, 139.6503);
-        let sf = (37.7749, -122.4194);
+    fn haversine_worldwide_geodesics() {
+        // Same point = 0 km
+        assert!(haversine_km(-33.8688, 151.2093, -33.8688, 151.2093) < 0.001);
 
-        assert_eq!(should_prime_anchor(Some(tokyo), Some(sf)), Some(sf));
-        assert_eq!(should_prime_anchor(Some(one_km_away), Some(tokyo)), Some(tokyo));
-        assert_eq!(should_prime_anchor(Some(twenty_m_away), Some(tokyo)), None);
-        assert_eq!(should_prime_anchor(None, Some(sf)), Some(sf));
-        assert_eq!(should_prime_anchor(Some(tokyo), None), None);
-        assert_eq!(should_prime_anchor(None, None), None);
+        // Antimeridian (+/-180 deg) crossing near equator (~2.22 km)
+        let dateline_km = haversine_km(0.0, 179.99, 0.0, -179.99);
+        assert!((2.0..=2.5).contains(&dateline_km), "dateline_km={dateline_km}");
+
+        // Pole to pole (~20,015 km)
+        let poles_km = haversine_km(90.0, 0.0, -90.0, 0.0);
+        assert!((20_000.0..=20_030.0).contains(&poles_km), "poles_km={poles_km}");
+
+        // Equator antipodes (~20,015 km)
+        let antipodes_km = haversine_km(0.0, 0.0, 0.0, 180.0);
+        assert!((20_000.0..=20_030.0).contains(&antipodes_km), "antipodes_km={antipodes_km}");
+
+        // Cross-hemisphere distance (London to Sydney ~16,994 km)
+        let cross_km = haversine_km(51.5072, -0.1276, -33.8688, 151.2093);
+        assert!((16_900.0..=17_100.0).contains(&cross_km), "cross_km={cross_km}");
     }
 
     #[test]

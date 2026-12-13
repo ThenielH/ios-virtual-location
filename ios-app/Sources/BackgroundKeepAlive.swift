@@ -2,115 +2,39 @@ import AVFoundation
 import CoreLocation
 import Foundation
 
-@MainActor
-final class BackgroundKeepAlive: NSObject, CLLocationManagerDelegate {
-    var onCoordinateUpdate: ((CLLocationCoordinate2D) -> Void)?
-    var onLocationSample: ((CLLocation) -> Void)?
-    var onAuthorizationChange: ((CLAuthorizationStatus) -> Void)?
-
-    private let locationManager = CLLocationManager()
+private final class SilentAudioController: @unchecked Sendable {
+    private let audioQueue = DispatchQueue(label: "org.pinlock.audio-keepalive", qos: .utility)
+    private let interruptionQueue = OperationQueue()
     private var audioEngine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
-    private var isKeepingAlive = false
+    private var isActive = false
     private var interruptionObserver: NSObjectProtocol?
-    private var refreshTask: Task<Void, Never>?
 
-    var authorizationStatus: CLAuthorizationStatus {
-        locationManager.authorizationStatus
-    }
-
-    var cachedRealLocation: CLLocation? {
-        guard let location = locationManager.location,
-              location.horizontalAccuracy > 0,
-              location.sourceInformation?.isSimulatedBySoftware != true
-        else { return nil }
-        return location
-    }
-
-    override init() {
-        super.init()
-        locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyBest
-        locationManager.distanceFilter = kCLDistanceFilterNone
-        locationManager.activityType = .other
-        locationManager.pausesLocationUpdatesAutomatically = false
+    init() {
+        interruptionQueue.name = "org.pinlock.audio-interruption"
+        interruptionQueue.maxConcurrentOperationCount = 1
+        interruptionQueue.underlyingQueue = audioQueue
     }
 
     deinit {
-        refreshTask?.cancel()
         if let observer = interruptionObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
 
-    func forceRefreshRealLocation() {
-        refreshTask?.cancel()
-        locationManager.stopUpdatingLocation()
-        refreshTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, let self else { return }
-            self.locationManager.activityType = .other
-            self.locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-            let auth = self.locationManager.authorizationStatus
-            if auth == .authorizedAlways || auth == .authorizedWhenInUse {
-                self.locationManager.startUpdatingLocation()
-                self.locationManager.requestLocation()
+    func setActive(_ active: Bool) {
+        audioQueue.async {
+            guard active != self.isActive else { return }
+            self.isActive = active
+            if active {
+                self.startOnQueue()
+            } else {
+                self.stopOnQueue()
             }
-            try? await Task.sleep(for: .milliseconds(2500))
-            guard !Task.isCancelled else { return }
-            self.locationManager.desiredAccuracy = kCLLocationAccuracyBest
         }
     }
 
-    func requestLocationPermission() {
-        switch locationManager.authorizationStatus {
-        case .notDetermined:
-            locationManager.requestWhenInUseAuthorization()
-        case .authorizedWhenInUse:
-            locationManager.startUpdatingLocation()
-            locationManager.requestAlwaysAuthorization()
-        case .authorizedAlways:
-            locationManager.startUpdatingLocation()
-        default:
-            break
-        }
-    }
-
-    func setKeepAliveActive(_ active: Bool) {
-        guard active != isKeepingAlive else { return }
-        isKeepingAlive = active
-
-        if active {
-            startSilentAudio()
-            startBackgroundLocationUpdates()
-        } else {
-            stopSilentAudio()
-            stopBackgroundLocationUpdates()
-        }
-    }
-
-    private func startBackgroundLocationUpdates() {
-        requestLocationPermission()
-        if locationManager.authorizationStatus == .authorizedAlways
-            || locationManager.authorizationStatus == .authorizedWhenInUse
-        {
-            locationManager.activityType = .otherNavigation
-            locationManager.allowsBackgroundLocationUpdates = true
-            locationManager.startUpdatingLocation()
-        }
-    }
-
-    private func stopBackgroundLocationUpdates() {
-        locationManager.allowsBackgroundLocationUpdates = false
-        locationManager.activityType = .other
-        if locationManager.authorizationStatus == .authorizedAlways
-            || locationManager.authorizationStatus == .authorizedWhenInUse
-        {
-            locationManager.startUpdatingLocation()
-        }
-    }
-
-    private func startSilentAudio() {
+    private func startOnQueue() {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -120,15 +44,14 @@ final class BackgroundKeepAlive: NSObject, CLLocationManagerDelegate {
                 interruptionObserver = NotificationCenter.default.addObserver(
                     forName: AVAudioSession.interruptionNotification,
                     object: session,
-                    queue: .main
+                    queue: interruptionQueue
                 ) { [weak self] note in
-                    guard let info = note.userInfo,
-                          let typeVal = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                    guard let typeVal = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                           let type = AVAudioSession.InterruptionType(rawValue: typeVal),
                           type == .ended
                     else { return }
-                    Task { @MainActor [weak self] in
-                        self?.resumeSilentAudio()
+                    self?.audioQueue.async { [weak self] in
+                        self?.restartOnQueueIfActive()
                     }
                 }
             }
@@ -155,18 +78,111 @@ final class BackgroundKeepAlive: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    private func resumeSilentAudio() {
-        guard isKeepingAlive else { return }
-        stopSilentAudio()
-        startSilentAudio()
+    private func restartOnQueueIfActive() {
+        guard isActive else { return }
+        stopOnQueue()
+        startOnQueue()
     }
 
-    private func stopSilentAudio() {
+    private func stopOnQueue() {
         playerNode?.stop()
         audioEngine?.stop()
         playerNode = nil
         audioEngine = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+@MainActor
+final class BackgroundKeepAlive: NSObject, CLLocationManagerDelegate {
+    var onLocationSample: ((CLLocation) -> Void)?
+    var onLocationError: ((Error) -> Void)?
+    var onAuthorizationChange: ((CLAuthorizationStatus) -> Void)?
+
+    private let locationManager = CLLocationManager()
+    private let audioController = SilentAudioController()
+    private var isKeepingAlive = false
+    private var refreshTask: Task<Void, Never>?
+
+    var authorizationStatus: CLAuthorizationStatus {
+        locationManager.authorizationStatus
+    }
+
+    override init() {
+        super.init()
+        locationManager.delegate = self
+        locationManager.desiredAccuracy = kCLLocationAccuracyBest
+        locationManager.distanceFilter = kCLDistanceFilterNone
+        locationManager.activityType = .other
+        locationManager.pausesLocationUpdatesAutomatically = false
+    }
+
+    deinit {
+        refreshTask?.cancel()
+        audioController.setActive(false)
+    }
+
+    func forceRefreshRealLocation() {
+        refreshTask?.cancel()
+        locationManager.stopUpdatingLocation()
+        refreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            self.locationManager.activityType = .other
+            self.locationManager.desiredAccuracy = kCLLocationAccuracyBest
+            self.locationManager.distanceFilter = kCLDistanceFilterNone
+            let auth = self.locationManager.authorizationStatus
+            if auth == .authorizedAlways || auth == .authorizedWhenInUse {
+                self.locationManager.startUpdatingLocation()
+            }
+        }
+    }
+
+    func requestLocationPermission() {
+        switch locationManager.authorizationStatus {
+        case .notDetermined:
+            locationManager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse:
+            locationManager.startUpdatingLocation()
+            locationManager.requestAlwaysAuthorization()
+        case .authorizedAlways:
+            locationManager.startUpdatingLocation()
+        default:
+            break
+        }
+    }
+
+    func setKeepAliveActive(_ active: Bool) {
+        guard active != isKeepingAlive else { return }
+        isKeepingAlive = active
+        audioController.setActive(active)
+
+        if active {
+            startBackgroundLocationUpdates()
+        } else {
+            stopBackgroundLocationUpdates()
+        }
+    }
+
+    private func startBackgroundLocationUpdates() {
+        requestLocationPermission()
+        if locationManager.authorizationStatus == .authorizedAlways
+            || locationManager.authorizationStatus == .authorizedWhenInUse
+        {
+            locationManager.activityType = .otherNavigation
+            locationManager.allowsBackgroundLocationUpdates = true
+            locationManager.startUpdatingLocation()
+        }
+    }
+
+    private func stopBackgroundLocationUpdates() {
+        locationManager.allowsBackgroundLocationUpdates = false
+        locationManager.activityType = .other
+        if locationManager.authorizationStatus == .authorizedAlways
+            || locationManager.authorizationStatus == .authorizedWhenInUse
+        {
+            locationManager.startUpdatingLocation()
+        }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -188,14 +204,14 @@ final class BackgroundKeepAlive: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let latest = locations.last else { return }
-        let coordinate = latest.coordinate
         Task { @MainActor [weak self] in
-            self?.onCoordinateUpdate?(coordinate)
             self?.onLocationSample?(latest)
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // Required delegate method when calling requestLocation(); transient CoreLocation errors are non-fatal.
+        Task { @MainActor [weak self] in
+            self?.onLocationError?(error)
+        }
     }
 }

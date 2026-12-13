@@ -23,6 +23,11 @@ final class PinLockStore {
     var activeToast: ToastMessage?
     var hasSeenOnboarding: Bool
 
+    var isWaitingForRealFix = false
+    var realLocationAccuracy: CLLocationAccuracy?
+    var showRealFixRecoveryHint = false
+    var lastLocationErrorCode: Int?
+
     var successHaptic = 0
     var warningHaptic = 0
     var errorHaptic = 0
@@ -34,21 +39,16 @@ final class PinLockStore {
 
     @ObservationIgnored private let favoritesKey = "pinlock.savedLocations.v1"
     @ObservationIgnored private let onboardingKey = "pinlock.hasSeenOnboarding.v1"
-    @ObservationIgnored private let lastRealLocationKey = "pinlock.lastRealLocation.v1"
-    @ObservationIgnored private var lastRealCoordinate: StoredRealLocation?
-    @ObservationIgnored private var lastLockedCoordinate: CLLocationCoordinate2D?
     @ObservationIgnored private var lastResetAt: Date = .distantPast
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private var geocodeTask: Task<Void, Never>?
-
-    private struct StoredRealLocation: Codable {
-        let latitude: Double
-        let longitude: Double
-        let timestamp: Date
-    }
+    @ObservationIgnored private var realFixHintTask: Task<Void, Never>?
+    @ObservationIgnored private var isSceneActive = true
+    @ObservationIgnored var isViewingDiagnostics = false
 
     init() {
         hasSeenOnboarding = UserDefaults.standard.bool(forKey: onboardingKey)
+        UserDefaults.standard.removeObject(forKey: "pinlock.lastRealLocation.v1")
 
         let docsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -58,11 +58,7 @@ final class PinLockStore {
         }
 
         loadFavorites()
-        loadLastRealCoordinate()
         wireCallbacks()
-        if let cached = keepAlive.cachedRealLocation {
-            recordRealLocationIfValid(cached)
-        }
         keepAlive.requestLocationPermission()
         bonjour.start()
         networkMonitor.start()
@@ -170,6 +166,16 @@ final class PinLockStore {
         return "Could not connect — ensure WireGuard is ON, then tap Retry."
     }
 
+    var realFixRecoveryMessage: String {
+        if let acc = realLocationAccuracy, acc > 100 {
+            return "Indoor cell accuracy (~\(Int(acc.rounded()))m). Find My needs ≤100m — enable Wi-Fi, step near a window, or toggle Airplane Mode for 5s."
+        }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return "Waiting for real GPS/Wi-Fi fix (Low Power Mode can slow recovery). Toggle Airplane Mode for 5s or move near a window."
+        }
+        return "Waiting for real Wi-Fi/GPS fix indoors — enable Wi-Fi, toggle Airplane Mode for 5s, or step near a window."
+    }
+
     func markOnboardingSeen() {
         hasSeenOnboarding = true
         UserDefaults.standard.set(true, forKey: onboardingKey)
@@ -200,9 +206,17 @@ final class PinLockStore {
 
     func runPollingLoop() async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(500))
+            let interval: Duration = isSceneActive ? .milliseconds(500) : .seconds(5)
+            try? await Task.sleep(for: interval)
             guard !Task.isCancelled else { break }
             refreshNow()
+        }
+    }
+
+    func handleScenePhaseChange(_ isActive: Bool) {
+        isSceneActive = isActive
+        if isActive {
+            handleSceneActive()
         }
     }
 
@@ -211,10 +225,20 @@ final class PinLockStore {
         if isLockActive && status.state != "resetting" {
             _ = pinlock_nudge_reconnect()
         }
-        refreshNow()
+        refreshNow(includeLogs: isViewingDiagnostics)
     }
 
-    func refreshNow() {
+    func refreshLogsNow() {
+        let logsJson = takeRustString(pinlock_get_logs_json())
+        if let data = logsJson.data(using: .utf8),
+           let decodedLogs = try? JSONDecoder().decode([String].self, from: data),
+           logs != decodedLogs
+        {
+            logs = decodedLogs
+        }
+    }
+
+    func refreshNow(includeLogs: Bool = false) {
         let prevState = status.state
         let prevDdi = status.ddi_status
 
@@ -225,7 +249,7 @@ final class PinLockStore {
         {
             status = decoded
             let keepAliveStates: Set<String> = [
-                "starting_vpn", "connecting", "mounting_ddi", "reconnecting", "locked", "resetting", "error"
+                "starting_vpn", "connecting", "mounting_ddi", "reconnecting", "locked"
             ]
             keepAlive.setKeepAliveActive(keepAliveStates.contains(decoded.state))
 
@@ -249,6 +273,9 @@ final class PinLockStore {
                 keepAlive.setKeepAliveActive(false)
                 keepAlive.forceRefreshRealLocation()
                 if decoded.message.lowercased().contains("wireguard") {
+                    isWaitingForRealFix = false
+                    showRealFixRecoveryHint = false
+                    realFixHintTask?.cancel()
                     warningHaptic += 1
                     showToast(
                         "PinLock Stopped",
@@ -257,6 +284,9 @@ final class PinLockStore {
                         style: .warning
                     )
                 } else {
+                    if isWaitingForRealFix {
+                        scheduleRealFixRecoveryCheck()
+                    }
                     successHaptic += 1
                     showToast(
                         "Back to Real GPS",
@@ -276,12 +306,8 @@ final class PinLockStore {
             }
         }
 
-        let logsJson = takeRustString(pinlock_get_logs_json())
-        if let data = logsJson.data(using: .utf8),
-           let decodedLogs = try? JSONDecoder().decode([String].self, from: data),
-           logs != decodedLogs
-        {
-            logs = decodedLogs
+        if includeLogs || isViewingDiagnostics {
+            refreshLogsNow()
         }
     }
 
@@ -336,12 +362,16 @@ final class PinLockStore {
               let lat = status.locked_lat,
               let lng = status.locked_lng
         else { return false }
-        return abs(coord.latitude - lat) < 0.0001 && abs(coord.longitude - lng) < 0.0001
+        let target = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        let locked = CLLocation(latitude: lat, longitude: lng)
+        return target.distance(from: locked) < 15.0
     }
 
     func isCoordinateSaved(_ coord: CLLocationCoordinate2D) -> Bool {
-        favorites.contains {
-            abs($0.latitude - coord.latitude) < 0.0002 && abs($0.longitude - coord.longitude) < 0.0002
+        let target = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        return favorites.contains {
+            let saved = CLLocation(latitude: $0.latitude, longitude: $0.longitude)
+            return target.distance(from: saved) < 25.0
         }
     }
 
@@ -388,16 +418,16 @@ final class PinLockStore {
 
         let wasLocked = isLocked
         selectionHaptic += 1
-        if let cached = keepAlive.cachedRealLocation {
-            recordRealLocationIfValid(cached)
-        }
+        realFixHintTask?.cancel()
+        isWaitingForRealFix = false
+        showRealFixRecoveryHint = false
+        lastLocationErrorCode = nil
         keepAlive.requestLocationPermission()
         let rc = pinlock_lock_location(coord.latitude, coord.longitude)
         if rc != 0 {
             errorHaptic += 1
             showToast("Could Not Start Lock", subtitle: "Open Settings to verify setup", icon: "xmark.circle.fill", style: .error)
         } else {
-            lastLockedCoordinate = coord
             if !wasLocked {
                 showToast("Locking Location…", subtitle: "Connecting through WireGuard tunnel", icon: "lock.rotation", style: .info)
             } else {
@@ -415,33 +445,39 @@ final class PinLockStore {
         performReset(force: true)
     }
 
+    func refreshRealLocation() {
+        selectionHaptic += 1
+        isWaitingForRealFix = true
+        showRealFixRecoveryHint = false
+        lastLocationErrorCode = nil
+        keepAlive.forceRefreshRealLocation()
+        scheduleRealFixRecoveryCheck()
+        showToast("Refreshing Real GPS…", subtitle: "Requesting fresh Wi-Fi/GPS fix", icon: "location.magnifyingglass", style: .info)
+    }
+
     private func performReset(force: Bool) {
+        realFixHintTask?.cancel()
+        keepAlive.setKeepAliveActive(false)
         lastResetAt = Date()
         liveCoordinate = nil
+        realLocationAccuracy = nil
+        lastLocationErrorCode = nil
+        isWaitingForRealFix = true
+        showRealFixRecoveryHint = false
 
-        let validAnchor: StoredRealLocation? = lastRealCoordinate.flatMap { stored in
-            guard Date().timeIntervalSince(stored.timestamp) < 72 * 3600 else { return nil }
-            return stored
-        }
-
-        let rc: Int32
-        if let anchor = validAnchor {
-            rc = pinlock_reset_location_with_anchor(anchor.latitude, anchor.longitude, 1)
-        } else {
-            rc = pinlock_reset_location_with_anchor(0, 0, 0)
-        }
+        let rc = pinlock_reset_location()
 
         selectionHaptic += 1
         if rc == 0 {
-            let subtitle = validAnchor != nil ? "Returning to your real area (~2s)" : "Clearing simulated location"
+            scheduleRealFixRecoveryCheck()
             showToast(
                 force ? "Forcing Real GPS Reset…" : "Resetting to Real GPS…",
-                subtitle: subtitle,
+                subtitle: "Clearing simulated location",
                 icon: "location.slash.fill",
                 style: .info
             )
         } else {
-            keepAlive.setKeepAliveActive(false)
+            isWaitingForRealFix = false
             errorHaptic += 1
             showToast(
                 "Could Not Start Reset",
@@ -451,6 +487,17 @@ final class PinLockStore {
             )
         }
         refreshNow()
+    }
+
+    private func scheduleRealFixRecoveryCheck() {
+        realFixHintTask?.cancel()
+        realFixHintTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, let self else { return }
+            if self.status.state == "idle" && self.isWaitingForRealFix {
+                self.showRealFixRecoveryHint = true
+            }
+        }
     }
 
     func downloadDdi() {
@@ -545,6 +592,7 @@ final class PinLockStore {
     }
 
     func copyDiagnosticLogs() {
+        refreshLogsNow()
         UIPasteboard.general.string = logs.joined(separator: "\n")
         successHaptic += 1
         showToast("Diagnostic Logs Copied", subtitle: "\(logs.count) log lines copied", icon: "doc.on.doc.fill", style: .success)
@@ -588,55 +636,54 @@ final class PinLockStore {
         showToast("Removed Saved Place", icon: "trash", style: .info)
     }
 
-    private func recordRealLocationIfValid(_ location: CLLocation) {
-        guard status.state == "idle",
-              location.sourceInformation?.isSimulatedBySoftware != true,
-              location.timestamp.timeIntervalSinceNow > -15,
+    private func handleLocationSample(_ location: CLLocation) {
+        guard status.state != "resetting",
               location.horizontalAccuracy > 0
         else { return }
 
-        let acceptableAccuracy = location.horizontalAccuracy <= 500
-            || (lastRealCoordinate == nil && location.horizontalAccuracy <= 3000)
-        guard acceptableAccuracy else { return }
+        if status.state == "idle" {
+            guard location.sourceInformation?.isSimulatedBySoftware != true,
+                  location.timestamp >= lastResetAt
+            else { return }
 
-        if Date().timeIntervalSince(lastResetAt) < 15, let locked = lastLockedCoordinate {
-            let lockedCL = CLLocation(latitude: locked.latitude, longitude: locked.longitude)
-            if location.distance(from: lockedCL) < 50,
-               let existing = lastRealCoordinate,
-               CLLocation(latitude: existing.latitude, longitude: existing.longitude).distance(from: lockedCL) > 100
-            {
-                return
+            realLocationAccuracy = location.horizontalAccuracy
+            lastLocationErrorCode = nil
+
+            if location.horizontalAccuracy <= 100 {
+                isWaitingForRealFix = false
+                showRealFixRecoveryHint = false
+                realFixHintTask?.cancel()
+            } else if isWaitingForRealFix {
+                showRealFixRecoveryHint = true
             }
         }
 
-        let stored = StoredRealLocation(
-            latitude: location.coordinate.latitude,
-            longitude: location.coordinate.longitude,
-            timestamp: Date()
-        )
-        lastRealCoordinate = stored
-        if let data = try? JSONEncoder().encode(stored) {
-            UserDefaults.standard.set(data, forKey: lastRealLocationKey)
+        if let prev = liveCoordinate {
+            let prevCL = CLLocation(latitude: prev.latitude, longitude: prev.longitude)
+            if prevCL.distance(from: location) < 2.0 {
+                return
+            }
+        }
+        liveCoordinate = location.coordinate
+        liveCoordinateVersion += 1
+    }
+
+    private func handleLocationError(_ error: Error) {
+        guard status.state == "idle", isWaitingForRealFix else { return }
+        if let clErr = error as? CLError {
+            lastLocationErrorCode = clErr.code.rawValue
+            if clErr.code == .locationUnknown {
+                showRealFixRecoveryHint = true
+            }
         }
     }
 
     private func wireCallbacks() {
-        keepAlive.onCoordinateUpdate = { [weak self] coord in
-            guard let self else { return }
-            if self.status.state == "resetting" {
-                return
-            }
-            if let prev = self.liveCoordinate,
-               abs(prev.latitude - coord.latitude) < 0.00001,
-               abs(prev.longitude - coord.longitude) < 0.00001
-            {
-                return
-            }
-            self.liveCoordinate = coord
-            self.liveCoordinateVersion += 1
-        }
         keepAlive.onLocationSample = { [weak self] location in
-            self?.recordRealLocationIfValid(location)
+            self?.handleLocationSample(location)
+        }
+        keepAlive.onLocationError = { [weak self] error in
+            self?.handleLocationError(error)
         }
         keepAlive.onAuthorizationChange = { [weak self] auth in
             self?.locationAuthStatus = auth
@@ -661,13 +708,6 @@ final class PinLockStore {
                 self.refreshNow()
             }
         }
-    }
-
-    private func loadLastRealCoordinate() {
-        guard let data = UserDefaults.standard.data(forKey: lastRealLocationKey),
-              let decoded = try? JSONDecoder().decode(StoredRealLocation.self, from: data)
-        else { return }
-        lastRealCoordinate = decoded
     }
 
     private func loadFavorites() {

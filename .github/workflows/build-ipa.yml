@@ -24,9 +24,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            rust-core
-            pinlock-cli
+          workspaces: rust-core
 
       - name: Run Rust unit tests
         working-directory: rust-core
@@ -68,25 +66,6 @@ jobs:
         with:
           name: PinLock-ipa
           path: dist/PinLock.ipa
-          retention-days: 30
-
-      - name: Test and build macOS 1-click setup tool
-        working-directory: pinlock-cli
-        run: |
-          cargo test
-          cargo build --release
-
-      - name: Package PinLock-Setup-macOS
-        run: |
-          mkdir -p dist
-          cp pinlock-cli/target/release/pinlock-cli dist/PinLock-Setup-macOS
-          chmod +x dist/PinLock-Setup-macOS
-
-      - name: Upload PinLock-Setup-macOS artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: PinLock-Setup-macOS
-          path: dist/PinLock-Setup-macOS
           retention-days: 30
 
   build-cli:
@@ -152,14 +131,12 @@ jobs:
             gh release upload "$TAG" --clobber \
               --repo "${{ github.repository }}" \
               release-assets/PinLock.ipa \
-              release-assets/PinLock-Setup.exe \
-              release-assets/PinLock-Setup-macOS
+              release-assets/PinLock-Setup.exe
           else
             gh release create "$TAG" \
               --repo "${{ github.repository }}" \
               --title "PinLock $TAG" \
               --generate-notes \
               release-assets/PinLock.ipa \
-              release-assets/PinLock-Setup.exe \
-              release-assets/PinLock-Setup-macOS
+              release-assets/PinLock-Setup.exe
           fi

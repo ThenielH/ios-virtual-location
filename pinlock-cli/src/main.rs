@@ -82,23 +82,35 @@ async fn main() {
                 print_usage();
                 std::process::exit(1);
             }
-            let lat: f64 = args[2].parse().expect("invalid latitude");
-            let lng: f64 = args[3].parse().expect("invalid longitude");
-            let hold_secs: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(15);
-            cmd_test_location(lat, lng, hold_secs).await
+            match parse_coordinates(&args[2], &args[3]) {
+                Ok((lat, lng)) => {
+                    let hold_secs: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(15);
+                    cmd_test_location(lat, lng, hold_secs).await
+                }
+                Err(e) => Err(e),
+            }
         }
         Some("test-rp") => {
             if args.len() < 7 {
                 print_usage();
                 std::process::exit(1);
             }
-            let rp_path = PathBuf::from(&args[2]);
-            let ip = args[3].clone();
-            let port: u16 = args[4].parse().expect("invalid port");
-            let lat: f64 = args[5].parse().expect("invalid latitude");
-            let lng: f64 = args[6].parse().expect("invalid longitude");
-            let hold_secs: u64 = args.get(7).and_then(|s| s.parse().ok()).unwrap_or(10);
-            cmd_test_rp(&rp_path, &ip, port, lat, lng, hold_secs).await
+            let port: u16 = match args[4].parse() {
+                Ok(p) => p,
+                Err(_) => {
+                    eprintln!("ERROR: invalid port '{}'", args[4]);
+                    std::process::exit(1);
+                }
+            };
+            match parse_coordinates(&args[5], &args[6]) {
+                Ok((lat, lng)) => {
+                    let rp_path = PathBuf::from(&args[2]);
+                    let ip = args[3].clone();
+                    let hold_secs: u64 = args.get(7).and_then(|s| s.parse().ok()).unwrap_or(10);
+                    cmd_test_rp(&rp_path, &ip, port, lat, lng, hold_secs).await
+                }
+                Err(e) => Err(e),
+            }
         }
         _ => {
             print_usage();
@@ -110,6 +122,27 @@ async fn main() {
         eprintln!("ERROR: {e}");
         std::process::exit(1);
     }
+}
+
+fn parse_coordinates(lat_str: &str, lng_str: &str) -> Result<(f64, f64), String> {
+    let lat: f64 = lat_str
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid latitude '{lat_str}'"))?;
+    let lng: f64 = lng_str
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid longitude '{lng_str}'"))?;
+    if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
+        return Err(format!("latitude {lat} must be between -90 and 90"));
+    }
+    if !lng.is_finite() || !(-180.0..=180.0).contains(&lng) {
+        return Err(format!("longitude {lng} must be between -180 and 180"));
+    }
+    Ok((
+        if lat == 0.0 { 0.0 } else { lat },
+        if lng == 0.0 { 0.0 } else { lng },
+    ))
 }
 
 fn wait_for_enter() {
@@ -373,7 +406,7 @@ async fn cmd_setup() -> Result<(), String> {
             println!("============================================================");
             println!(" Saved: {}", backup_path.display());
             println!("\n Fix:");
-            println!("   1. Open iLoader on your PC -> click 'Import IPA' -> pick PinLock.ipa.");
+            println!("   1. Install PinLock.ipa via iLoader (or your preferred IPA sideloader).");
             println!("   2. On iPhone: Settings -> General -> VPN & Device Management -> Trust it.");
             println!("   3. Either double-click PinLock-Setup again OR copy {} to iPhone Files.", backup_path.display());
             println!("============================================================\n");
@@ -393,7 +426,7 @@ async fn cmd_push(rp_path: &Path) -> Result<(), String> {
     let provider = connect_usb().await?;
     check_device_and_dev_mode(&provider).await?;
     let bundle_id = lookup_pinlock_bundle(&provider).await?.ok_or_else(|| {
-        "PinLock is not installed on this iPhone yet. Install PinLock.ipa via iLoader first."
+        "PinLock is not installed on this iPhone yet. Install PinLock.ipa via iLoader (or your preferred IPA sideloader) first."
             .to_string()
     })?;
     println!("Found PinLock app on iPhone");
@@ -822,5 +855,23 @@ mod tests {
         apps.clear();
         apps.insert("com.example.unrelated".to_string(), app_entry("Maps"));
         assert_eq!(find_pinlock_bundle_id(&apps), None);
+    }
+
+    #[test]
+    fn parse_coordinates_validates_worldwide_bounds() {
+        assert_eq!(parse_coordinates("0", "0"), Ok((0.0, 0.0)));
+        assert_eq!(parse_coordinates("-90", "180"), Ok((-90.0, 180.0)));
+        assert_eq!(parse_coordinates("90", "-180"), Ok((90.0, -180.0)));
+        assert_eq!(
+            parse_coordinates(" -33.8688 ", " 151.2093 "),
+            Ok((-33.8688, 151.2093))
+        );
+
+        assert!(parse_coordinates("NaN", "0").is_err());
+        assert!(parse_coordinates("inf", "0").is_err());
+        assert!(parse_coordinates("90.1", "0").is_err());
+        assert!(parse_coordinates("-90.1", "0").is_err());
+        assert!(parse_coordinates("0", "180.1").is_err());
+        assert!(parse_coordinates("0", "-180.1").is_err());
     }
 }
