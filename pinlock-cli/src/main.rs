@@ -22,8 +22,8 @@ use idevice::services::lockdown::LockdownClient;
 use idevice::services::mobile_image_mounter::ImageMounter;
 use idevice::tcp::adapter::Adapter;
 use idevice::tcp::handle::AdapterHandle;
-use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
-use idevice::{Idevice, IdeviceService, ReadWrite};
+use idevice::usbmuxd::{Connection, UsbmuxdAddr};
+use idevice::{Idevice, IdeviceService};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 

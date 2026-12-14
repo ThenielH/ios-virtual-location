@@ -14,7 +14,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain with iOS target
         uses: dtolnay/rust-toolchain@stable
@@ -32,6 +32,8 @@ jobs:
 
       - name: Build Rust static library for iOS
         working-directory: rust-core
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         run: cargo build --release --target aarch64-apple-ios
 
       - name: Install XcodeGen
@@ -48,6 +50,7 @@ jobs:
             -scheme PinLock \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -62,7 +65,7 @@ jobs:
           cd dist && zip -r -q PinLock.ipa Payload
 
       - name: Upload PinLock.ipa artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PinLock-ipa
           path: dist/PinLock.ipa
@@ -72,7 +75,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -98,14 +101,14 @@ jobs:
           Copy-Item pinlock-cli/target/release/pinlock-cli.exe dist/pinlock-cli.exe
 
       - name: Upload PinLock-Setup.exe artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PinLock-Setup-windows
           path: dist/PinLock-Setup.exe
           retention-days: 30
 
       - name: Upload pinlock-cli.exe artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PinLock-cli-windows
           path: dist/pinlock-cli.exe
@@ -115,7 +118,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain (Apple Silicon + Intel)
         uses: dtolnay/rust-toolchain@stable
@@ -133,6 +136,8 @@ jobs:
 
       - name: Build Universal macOS binary (Apple Silicon + Intel)
         working-directory: pinlock-cli
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
           cargo build --release --target aarch64-apple-darwin
           cargo build --release --target x86_64-apple-darwin
@@ -192,7 +197,7 @@ jobs:
           done
 
       - name: Upload PinLock-Setup-macOS.dmg artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PinLock-Setup-macOS
           path: dist/PinLock-Setup-macOS.dmg
@@ -204,10 +209,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download built release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
