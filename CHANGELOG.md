@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.4
+
+### Highlights
+- **True iOS 17–25 & macOS 12+ Compatibility:** Pinned `IPHONEOS_DEPLOYMENT_TARGET=17.0` and `MACOSX_DEPLOYMENT_TARGET=12.0` when compiling Rust crypto/network objects so `PinLock.ipa` links cleanly for iOS 17+ and `PinLock-Setup-macOS.dmg` targets macOS 12+.
+- **Clean Zero-Warning Builds:** Added `UIRequiresFullScreen` to `Info.plist`, specified `-destination 'generic/platform=iOS'` for `xcodebuild`, removed unused Rust imports in `pinlock-cli`, and upgraded GitHub Actions to Node 24 workflows.
+
 ## v1.0.3
 
 ### Highlights
