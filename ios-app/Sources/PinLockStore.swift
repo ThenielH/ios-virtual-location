@@ -22,6 +22,8 @@ final class PinLockStore {
     var selectedPlaceName: String?
     var activeToast: ToastMessage?
     var hasSeenOnboarding: Bool
+    var hideStartupDisclaimers: Bool
+    var hasDismissedDisclaimersThisLaunch = false
 
     var isWaitingForRealFix = false
     var realLocationAccuracy: CLLocationAccuracy?
@@ -39,6 +41,7 @@ final class PinLockStore {
 
     @ObservationIgnored private let favoritesKey = "pinlock.savedLocations.v1"
     @ObservationIgnored private let onboardingKey = "pinlock.hasSeenOnboarding.v1"
+    @ObservationIgnored private let hideDisclaimersKey = "pinlock.hideStartupDisclaimers.v1"
     @ObservationIgnored private var lastResetAt: Date = .distantPast
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private var geocodeTask: Task<Void, Never>?
@@ -48,6 +51,7 @@ final class PinLockStore {
 
     init() {
         hasSeenOnboarding = UserDefaults.standard.bool(forKey: onboardingKey)
+        hideStartupDisclaimers = UserDefaults.standard.bool(forKey: hideDisclaimersKey)
         UserDefaults.standard.removeObject(forKey: "pinlock.lastRealLocation.v1")
 
         let docsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -176,9 +180,36 @@ final class PinLockStore {
         return "Waiting for real Wi-Fi/GPS fix indoors — enable Wi-Fi, toggle Airplane Mode for 5s, or step near a window."
     }
 
+    var shouldShowStartupDisclaimers: Bool {
+        !hideStartupDisclaimers && !hasDismissedDisclaimersThisLaunch
+    }
+
     func markOnboardingSeen() {
         hasSeenOnboarding = true
         UserDefaults.standard.set(true, forKey: onboardingKey)
+    }
+
+    func dismissDisclaimersForThisLaunch() {
+        hasDismissedDisclaimersThisLaunch = true
+    }
+
+    func dismissDisclaimersPermanently() {
+        hasDismissedDisclaimersThisLaunch = true
+        hideStartupDisclaimers = true
+        UserDefaults.standard.set(true, forKey: hideDisclaimersKey)
+        showToast(
+            "Reminders Hidden",
+            subtitle: "Re-enable anytime in Settings → Disclaimers",
+            icon: "bell.slash",
+            style: .info
+        )
+    }
+
+    func setShowDisclaimersOnLaunch(_ show: Bool) {
+        let shouldHide = !show
+        guard hideStartupDisclaimers != shouldHide else { return }
+        hideStartupDisclaimers = shouldHide
+        UserDefaults.standard.set(shouldHide, forKey: hideDisclaimersKey)
     }
 
     func showToast(

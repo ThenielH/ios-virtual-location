@@ -12,6 +12,7 @@ struct BottomActionCard: View {
     let onOpenCoordinates: () -> Void
     let onOpenSetup: () -> Void
     let onOpenSettings: () -> Void
+    let onOpenDisclaimers: () -> Void
 
     @State private var copiedRecently = false
     @State private var copyFeedbackTask: Task<Void, Never>?
@@ -74,6 +75,8 @@ struct BottomActionCard: View {
                 reconnectingCallout
             } else if store.status.state == "idle" && store.showRealFixRecoveryHint {
                 realFixRecoveryCallout
+            } else if store.status.state == "locked" {
+                lockedReminderBanner
             }
 
             if let coord = selectedCoord {
@@ -292,6 +295,33 @@ struct BottomActionCard: View {
         }
         .padding(PinLockDesign.Spacing.small)
         .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: PinLockDesign.Radius.control))
+    }
+
+    private var lockedReminderBanner: some View {
+        Button {
+            onUIInteraction()
+            onOpenDisclaimers()
+        } label: {
+            HStack(spacing: PinLockDesign.Spacing.xSmall) {
+                Image(systemName: "bolt.shield.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                Text("Keep PinLock open & WireGuard ON · Refresh free ID every 7 days")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, PinLockDesign.Spacing.small)
+            .padding(.vertical, 6)
+            .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: PinLockDesign.Radius.small))
+            .contentShape(RoundedRectangle(cornerRadius: PinLockDesign.Radius.small))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Lock reminders. Tap to view full disclaimers.")
     }
 
     private func actionButtonsRow(for coord: CLLocationCoordinate2D) -> some View {

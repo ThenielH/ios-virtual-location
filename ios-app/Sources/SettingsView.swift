@@ -9,9 +9,18 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var showPairingImporter = false
-    @State private var showOnboarding = false
+    @State private var activeSettingsSheet: ActiveSettingsSheet?
     @State private var copiedConfig = false
+    @State private var showLaunchReminders = true
+    @State private var didAppear = false
     @State private var resetCopyTask: Task<Void, Never>?
+
+    private enum ActiveSettingsSheet: String, Identifiable {
+        case onboarding
+        case disclaimers
+
+        var id: String { rawValue }
+    }
 
     private var alwaysLocationGranted: Bool {
         store.locationAuthStatus == .authorizedAlways
@@ -23,6 +32,7 @@ struct SettingsView: View {
                 readinessSummarySection
                 connectionSetupSection
                 offlineSubwaySection
+                disclaimersSection
                 helpFaqSection
                 advancedSection
             }
@@ -42,8 +52,21 @@ struct SettingsView: View {
                     store.importPairingFile(from: first)
                 }
             }
-            .sheet(isPresented: $showOnboarding) {
-                OnboardingView()
+            .sheet(item: $activeSettingsSheet) { sheet in
+                switch sheet {
+                case .onboarding:
+                    OnboardingView()
+                case .disclaimers:
+                    DisclaimersSheetView()
+                }
+            }
+            .onAppear {
+                didAppear = false
+                showLaunchReminders = !store.hideStartupDisclaimers
+                didAppear = true
+            }
+            .onChange(of: store.hideStartupDisclaimers) { _, hidden in
+                showLaunchReminders = !hidden
             }
             .onDisappear {
                 resetCopyTask?.cancel()
@@ -227,11 +250,44 @@ struct SettingsView: View {
         }
     }
 
+    private var disclaimersSection: some View {
+        Section {
+            ForEach(PinLockDisclaimer.all) { item in
+                DisclosureGroup {
+                    Text(item.detailedDescription)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, PinLockDesign.Spacing.xxSmall)
+                } label: {
+                    Label(item.title, systemImage: item.icon)
+                        .foregroundStyle(.primary)
+                }
+            }
+
+            Toggle("Show Reminders on Launch", isOn: $showLaunchReminders)
+                .onChange(of: showLaunchReminders) { _, newValue in
+                    guard didAppear, newValue != !store.hideStartupDisclaimers else { return }
+                    store.setShowDisclaimersOnLaunch(newValue)
+                }
+
+            Button {
+                store.selectionHaptic += 1
+                activeSettingsSheet = .disclaimers
+            } label: {
+                Label("Preview Launch Pop-Up", systemImage: "rectangle.stack.badge.person.crop")
+            }
+        } header: {
+            Text("Important Disclaimers & Reminders")
+        } footer: {
+            Text("Detailed limitations and tips. Launch reminders return after a full app restart unless turned off above.")
+        }
+    }
+
     private var helpFaqSection: some View {
         Section {
             Button {
                 store.selectionHaptic += 1
-                showOnboarding = true
+                activeSettingsSheet = .onboarding
             } label: {
                 Label("Open 3-Step Setup Guide", systemImage: "book.pages")
             }

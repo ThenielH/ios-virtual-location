@@ -112,6 +112,11 @@ struct ContentView: View {
                         registerUIInteraction()
                         store.selectionHaptic += 1
                         activeSheet = .settings
+                    },
+                    onOpenDisclaimers: {
+                        registerUIInteraction()
+                        store.selectionHaptic += 1
+                        activeSheet = .disclaimers
                     }
                 )
                 .onGeometryChange(for: CGRect.self) { proxy in
@@ -151,6 +156,8 @@ struct ContentView: View {
                         store.lockLocation(coord)
                     }
                 )
+            case .disclaimers:
+                DisclaimersSheetView()
             }
         }
         .alert("Save Place", isPresented: $showSaveFavoriteAlert) {
@@ -171,6 +178,13 @@ struct ContentView: View {
             centerInitiallyIfNeeded()
             if !store.isReadyToLock && !store.hasSeenOnboarding {
                 activeSheet = .onboarding
+            } else if store.shouldShowStartupDisclaimers {
+                activeSheet = .disclaimers
+            }
+        }
+        .onChange(of: activeSheet) { oldSheet, newSheet in
+            if oldSheet == .onboarding && newSheet == nil && store.shouldShowStartupDisclaimers {
+                activeSheet = .disclaimers
             }
         }
         .onDisappear {

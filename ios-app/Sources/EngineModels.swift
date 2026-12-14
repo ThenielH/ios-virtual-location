@@ -170,6 +170,7 @@ enum ActiveSheet: String, Identifiable {
     case favorites
     case coordinates
     case onboarding
+    case disclaimers
 
     var id: String { rawValue }
 }

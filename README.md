@@ -6,7 +6,7 @@ PinLock lets you set your iPhone's system-wide GPS location to any point on Eart
 - **Works Untethered & Offline:** Runs an on-device WireGuard loopback tunnel (`127.0.0.1:51820` ↔ `10.7.0.1`) so your pinned GPS stays locked even after unplugging USB, locking the screen, or passing through areas with zero cell service (subways, tunnels, basements, flights, or Airplane Mode).
 - **1-Click Setup (Windows & macOS):** Double-click **`PinLock-Setup.exe`** on Windows or **`PinLock-Setup.app`** inside **`PinLock-Setup-macOS.dmg`** on Mac (Apple Silicon & Intel) over USB — it pairs and pushes the pairing file directly inside PinLock with no emailing or digging through folders.
 
-**Quick Jump:** [Privacy & Safety](#privacy--safety-read-before-starting) · [What You Need](#what-you-need-before-starting) · [First-Time Setup](#step-by-step-first-time-setup-5-minutes) · [Everyday Usage](#everyday-usage-completely-wireless) · [Offline Mode](#how-offline-mode-works) · [Turn Off PinLock](#how-to-turn-off-pinlock-completely) · [Uninstall Guide](#complete-uninstallation-guide) · [7-Day Refresh](#weekly-7-day-refresh-free-apple-ids-only--10-seconds-nothing-to-re-configure) · [Troubleshooting](#troubleshooting--error-fixes) · [Diagnostic Logs](#how-to-grab-diagnostic-logs-if-something-unexpected-happens)
+**Quick Jump:** [Privacy & Safety](#privacy--safety-read-before-starting) · [What You Need](#what-you-need-before-starting) · [First-Time Setup](#step-by-step-first-time-setup-5-minutes) · [Everyday Usage](#everyday-usage-completely-wireless) · [Offline Mode](#how-offline-mode-works) · [Disclaimers](#important-disclaimers--common-misconceptions) · [Turn Off PinLock](#how-to-turn-off-pinlock-completely) · [Uninstall Guide](#complete-uninstallation-guide) · [7-Day Refresh](#weekly-7-day-refresh-free-apple-ids-only--10-seconds-nothing-to-re-configure) · [Troubleshooting](#troubleshooting--error-fixes) · [Diagnostic Logs](#how-to-grab-diagnostic-logs-if-something-unexpected-happens)
 
 ---
 
@@ -150,6 +150,17 @@ To make sure PinLock is 100% turned off (not just unlocked) and using zero batte
 3. **Turn off WireGuard** — open the **WireGuard** app and flip the **PinLock** switch **OFF**.
 
 > **Tip after Reset (anywhere in the world):** PinLock performs a clean GPS reset without injecting old cached coordinates, so iOS returns directly to your real sensors regardless of how far away you pinned. If you are deep indoors and Apple Maps or Find My shows a wide gray circle or waits for a `≤100 m` Wi-Fi/GPS fix, make sure **Wi-Fi** is enabled, tap **Refresh** on the recovery banner, step near a window, or toggle **Airplane Mode ON for 5 seconds then OFF**. You can also turn WireGuard back **ON** and tap **PinLock → Settings (gear icon) → Force Reset GPS to Real Location**.
+
+---
+
+## Important Disclaimers & Common Misconceptions
+
+- **Keep PinLock & WireGuard alive:** Your pinned location immediately drops back to real GPS if you swipe **PinLock** closed in the App Switcher, switch **PinLock OFF** in WireGuard, restart your iPhone, or let a free 7-day Apple ID signing certificate expire. Set Location permission to **Always** if you want locks to hold while your screen is locked or while using other apps.
+- **No instant "jump" protection:** PinLock does not simulate travel routes or movement speed. If you lock a pin across cities or countries and then tap **Reset** (or move the pin far away), your GPS jumps thousands of miles in 1 second — which can look unnatural to apps that track travel history.
+- **GPS only — not an IP or streaming VPN:** PinLock's WireGuard config routes only `10.7.0.1/32` to `127.0.0.1` inside your own phone. All normal internet traffic still uses your real IP address, so region-locked streaming apps (like **Netflix**) will **not** switch countries. Also, iOS allows only one VPN at a time, so turning on a traditional VPN disconnects PinLock.
+- **Stationary pin (motion sensors unchanged):** PinLock overrides system-wide `CoreLocation` GPS coordinates for all apps (including Find My and location-sharing apps like Life360), but hardware motion/pedometer sensors (`CoreMotion`), battery/charging status, and nearby Wi-Fi network names are not spoofed.
+- **Wait for `Real GPS` on Reset:** Always wait until the top status pill says **Real GPS** before turning WireGuard off or closing PinLock. Indoors without satellite reception, iOS can briefly drop to coarse cell accuracy (`>100 m`, causing Find My to wait for a `≤100 m` Wi-Fi/GPS fix) — enable Wi-Fi, tap **Refresh**, move near a window, or toggle Airplane Mode for 5 seconds.
+- **Parental locks & MDM restrictions:** iOS **Screen Time** (Content & Privacy Restrictions, Downtime, or App Limits) and supervised/MDM profiles that block app installs, Developer Mode, VPN configurations, or Location Services changes will prevent PinLock from installing or staying active.
 
 ---
 

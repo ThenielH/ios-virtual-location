@@ -167,9 +167,9 @@ jobs:
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleShortVersionString</key>
-            <string>1.0.2</string>
+            <string>1.0.3</string>
             <key>CFBundleVersion</key>
-            <string>2</string>
+            <string>3</string>
             <key>LSMinimumSystemVersion</key>
             <string>12.0</string>
             <key>NSHighResolutionCapable</key>
@@ -203,6 +203,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download built release assets
         uses: actions/download-artifact@v4
         with:
@@ -214,18 +217,57 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$TAG" --clobber \
-              --repo "${{ github.repository }}" \
-              release-assets/PinLock.ipa \
-              release-assets/PinLock-Setup.exe \
-              release-assets/PinLock-Setup-macOS.dmg
+          rm -f release-notes.md
+          if [ -f CHANGELOG.md ]; then
+            python3 - "$TAG" "${{ github.repository }}" << 'PYEOF' > release-notes.md
+          import pathlib, re, sys
+          tag, repo = sys.argv[1], sys.argv[2]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"(?ms)^## {re.escape(tag)}\s*\n(.*?)(?=^## |\Z)", text)
+          if m and m.group(1).strip():
+              print(m.group(1).strip())
+              print()
+              print("---")
+              print("### Downloads")
+              print("- **iPhone App:** `PinLock.ipa` (iOS 17–27)")
+              print("- **Windows Setup:** `PinLock-Setup.exe`")
+              print("- **macOS Setup:** `PinLock-Setup-macOS.dmg` (Universal Apple Silicon & Intel)")
+              print()
+              print(f"[Full Changelog](https://github.com/{repo}/blob/main/CHANGELOG.md)")
+          PYEOF
+          fi
+
+          if [ -s release-notes.md ]; then
+            if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release edit "$TAG" --repo "${{ github.repository }}" --notes-file release-notes.md
+              gh release upload "$TAG" --clobber \
+                --repo "${{ github.repository }}" \
+                release-assets/PinLock.ipa \
+                release-assets/PinLock-Setup.exe \
+                release-assets/PinLock-Setup-macOS.dmg
+            else
+              gh release create "$TAG" \
+                --repo "${{ github.repository }}" \
+                --title "PinLock $TAG" \
+                --notes-file release-notes.md \
+                release-assets/PinLock.ipa \
+                release-assets/PinLock-Setup.exe \
+                release-assets/PinLock-Setup-macOS.dmg
+            fi
           else
-            gh release create "$TAG" \
-              --repo "${{ github.repository }}" \
-              --title "PinLock $TAG" \
-              --generate-notes \
-              release-assets/PinLock.ipa \
-              release-assets/PinLock-Setup.exe \
-              release-assets/PinLock-Setup-macOS.dmg
+            if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release upload "$TAG" --clobber \
+                --repo "${{ github.repository }}" \
+                release-assets/PinLock.ipa \
+                release-assets/PinLock-Setup.exe \
+                release-assets/PinLock-Setup-macOS.dmg
+            else
+              gh release create "$TAG" \
+                --repo "${{ github.repository }}" \
+                --title "PinLock $TAG" \
+                --generate-notes \
+                release-assets/PinLock.ipa \
+                release-assets/PinLock-Setup.exe \
+                release-assets/PinLock-Setup-macOS.dmg
+            fi
           fi
