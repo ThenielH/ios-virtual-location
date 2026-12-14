@@ -39,7 +39,13 @@ async fn main() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    let args: Vec<String> = std::env::args().collect();
+    let args = filter_launch_args(std::env::args());
+
+    #[cfg(target_os = "macos")]
+    if maybe_relaunch_in_terminal(&args) {
+        return;
+    }
+
     let sub = args.get(1).map(|s| s.as_str());
 
     if matches!(sub, None | Some("setup") | Some("--no-pause")) {
@@ -163,28 +169,97 @@ fn print_usage() {
     eprintln!("  PinLock-Setup test-rp <file.rppairing> <ip> <port> <lat> <lng> [hold_secs=10]");
 }
 
-fn default_pairing_backup_path() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            return dir.join("PinLock.rppairing");
+fn filter_launch_args<I: IntoIterator<Item = String>>(iter: I) -> Vec<String> {
+    iter.into_iter()
+        .enumerate()
+        .filter_map(|(idx, arg)| {
+            if idx > 0 && arg.starts_with("-psn_") {
+                None
+            } else {
+                Some(arg)
+            }
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn maybe_relaunch_in_terminal(args: &[String]) -> bool {
+    use std::io::IsTerminal as _;
+
+    if io::stdin().is_terminal()
+        || args.len() > 1
+        || std::env::var_os("PINLOCK_NO_RELAUNCH").is_some()
+    {
+        return false;
+    }
+
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+
+    let status = std::process::Command::new("/usr/bin/open")
+        .args(["-a", "Terminal"])
+        .arg(&exe)
+        .status();
+
+    match status {
+        Ok(s) if s.success() => {
+            std::thread::sleep(Duration::from_millis(1500));
+            true
         }
+        _ => false,
+    }
+}
+
+fn resolve_pairing_backup_path(exe_path: Option<&Path>, home_dir: Option<&Path>) -> PathBuf {
+    if let Some(dir) = exe_path
+        .and_then(|p| p.parent())
+        .filter(|d| !d.as_os_str().is_empty())
+    {
+        let normalized = dir.to_string_lossy().replace('\\', "/");
+        let inside_bundle_or_dmg =
+            normalized.contains(".app/Contents/MacOS") || normalized.starts_with("/Volumes/");
+        if inside_bundle_or_dmg {
+            if let Some(home) = home_dir {
+                let downloads = home.join("Downloads");
+                if downloads.is_dir() {
+                    return downloads.join("PinLock.rppairing");
+                }
+                return home.join("PinLock.rppairing");
+            }
+            return PathBuf::from("PinLock.rppairing");
+        }
+        return dir.join("PinLock.rppairing");
     }
     PathBuf::from("PinLock.rppairing")
 }
 
+fn default_pairing_backup_path() -> PathBuf {
+    let exe = std::env::current_exe().ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    resolve_pairing_backup_path(exe.as_deref(), home.as_deref())
+}
+
 async fn connect_usb() -> Result<UsbmuxdProvider, String> {
     let addr = UsbmuxdAddr::from_env_var().map_err(|e| format!("usbmuxd address error: {e}"))?;
-    let mut mux = addr
-        .connect(0)
-        .await
-        .map_err(|e| {
+    let mut mux = addr.connect(0).await.map_err(|e| {
+        if cfg!(target_os = "macos") {
+            format!(
+                "Could not talk to Apple's USB service (usbmuxd): {e:?}\n\
+                 Fix on macOS:\n\
+                   1. Unlock your iPhone and keep it plugged in via a data-capable USB cable.\n\
+                   2. If prompted, tap 'Trust This Computer' on your iPhone.\n\
+                   3. Close other iPhone/USB tools (Finder sync, Xcode, sideloaders) if busy and retry."
+            )
+        } else {
             format!(
                 "Could not talk to Apple's USB service (usbmuxd): {e:?}\n\
                  Fix on Windows: Install the free 'Apple Devices' (or iTunes) app from the Microsoft Store,\n\
                  open it once, plug in your iPhone, and tap 'Trust' on the iPhone.\n\
                  Run only one iPhone/USB management app at a time so they do not conflict."
             )
-        })?;
+        }
+    })?;
 
     let devices = mux
         .get_devices()
@@ -873,5 +948,64 @@ mod tests {
         assert!(parse_coordinates("-90.1", "0").is_err());
         assert!(parse_coordinates("0", "180.1").is_err());
         assert!(parse_coordinates("0", "-180.1").is_err());
+    }
+
+    #[test]
+    fn filter_launch_args_strips_macos_psn() {
+        let raw = vec![
+            "/Applications/PinLock-Setup.app/Contents/MacOS/PinLock-Setup".to_string(),
+            "-psn_0_123456".to_string(),
+            "--no-pause".to_string(),
+        ];
+        assert_eq!(
+            filter_launch_args(raw),
+            vec![
+                "/Applications/PinLock-Setup.app/Contents/MacOS/PinLock-Setup".to_string(),
+                "--no-pause".to_string(),
+            ]
+        );
+
+        let psn_named_exe = vec![
+            "-psn_binary".to_string(),
+            "-psn_0_999".to_string(),
+        ];
+        assert_eq!(filter_launch_args(psn_named_exe), vec!["-psn_binary".to_string()]);
+    }
+
+    #[test]
+    fn resolve_pairing_backup_path_handles_app_bundle_and_dmg() {
+        let tmp_home = std::env::temp_dir().join(format!(
+            "pinlock_cli_test_{}",
+            std::process::id()
+        ));
+        let downloads = tmp_home.join("Downloads");
+        let _ = std::fs::create_dir_all(&downloads);
+
+        let bundle_exe =
+            PathBuf::from("/Applications/PinLock-Setup.app/Contents/MacOS/PinLock-Setup");
+        assert_eq!(
+            resolve_pairing_backup_path(Some(&bundle_exe), Some(&tmp_home)),
+            downloads.join("PinLock.rppairing")
+        );
+
+        let dmg_exe = PathBuf::from("/Volumes/PinLock Setup/PinLock-Setup");
+        assert_eq!(
+            resolve_pairing_backup_path(Some(&dmg_exe), Some(&tmp_home)),
+            downloads.join("PinLock.rppairing")
+        );
+
+        let missing_dl_home = tmp_home.join("no_downloads_dir");
+        assert_eq!(
+            resolve_pairing_backup_path(Some(&bundle_exe), Some(&missing_dl_home)),
+            missing_dl_home.join("PinLock.rppairing")
+        );
+
+        let win_exe = PathBuf::from("C:/Users/tester/Downloads/PinLock-Setup.exe");
+        assert_eq!(
+            resolve_pairing_backup_path(Some(&win_exe), Some(&tmp_home)),
+            PathBuf::from("C:/Users/tester/Downloads/PinLock.rppairing")
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_home);
     }
 }

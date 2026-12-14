@@ -264,8 +264,8 @@ struct SettingsView: View {
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
             }
 
-            DisclosureGroup("How do I uninstall PinLock from iPhone & Windows PC?") {
-                Text("On iPhone: First reset your location in PinLock while WireGuard is ON. Next, open WireGuard and swipe left to delete the PinLock tunnel (and delete WireGuard if you no longer use it). Then delete the PinLock app from your Home Screen (this also removes its pairing file and cached offline image), remove the developer profile for the Apple ID you used to sign PinLock in Settings → General → VPN & Device Management, and optionally turn Developer Mode OFF in Settings → Privacy & Security.\n\nOn Windows PC: Delete PinLock.ipa, PinLock-Setup.exe, and any backup PinLock.rppairing file, then optionally sign out of and uninstall your sideloader (e.g. iLoader) and Apple Devices.")
+            DisclosureGroup("How do I uninstall PinLock from iPhone & Computer?") {
+                Text("On iPhone: First reset your location in PinLock while WireGuard is ON. Next, open WireGuard and swipe left to delete the PinLock tunnel (and delete WireGuard if you no longer use it). Then delete the PinLock app from your Home Screen (this also removes its pairing file and cached offline image), remove the developer profile for the Apple ID you used to sign PinLock in Settings → General → VPN & Device Management, and optionally turn Developer Mode OFF in Settings → Privacy & Security.\n\nOn Windows: Delete PinLock.ipa, PinLock-Setup.exe, and any backup PinLock.rppairing file, then optionally sign out of and uninstall your sideloader (e.g. iLoader) and Apple Devices.\n\nOn macOS: Move PinLock.ipa, PinLock-Setup-macOS.dmg, PinLock-Setup.app (in Applications), and ~/Downloads/PinLock.rppairing to Trash, then optionally sign out of and remove your sideloader.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)

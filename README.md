@@ -4,14 +4,16 @@ PinLock lets you set your iPhone's system-wide GPS location to any point on Eart
 
 - **100% Free & Open Source:** Uses a free Apple ID + the free **WireGuard** App Store app + automated GitHub Actions builds (you can inspect every line of code).
 - **Works Untethered & Offline:** Runs an on-device WireGuard loopback tunnel (`127.0.0.1:51820` ↔ `10.7.0.1`) so your pinned GPS stays locked even after unplugging USB, locking the screen, or passing through areas with zero cell service (subways, tunnels, basements, flights, or Airplane Mode).
-- **1-Click Windows Setup:** Double-click **`PinLock-Setup.exe`** over USB and it pairs and pushes the pairing file directly inside PinLock—no emailing or digging through folders.
+- **1-Click Setup (Windows & macOS):** Double-click **`PinLock-Setup.exe`** on Windows or **`PinLock-Setup.app`** inside **`PinLock-Setup-macOS.dmg`** on Mac (Apple Silicon & Intel) over USB — it pairs and pushes the pairing file directly inside PinLock with no emailing or digging through folders.
+
+**Quick Jump:** [Privacy & Safety](#privacy--safety-read-before-starting) · [What You Need](#what-you-need-before-starting) · [First-Time Setup](#step-by-step-first-time-setup-5-minutes) · [Everyday Usage](#everyday-usage-completely-wireless) · [Offline Mode](#how-offline-mode-works) · [Turn Off PinLock](#how-to-turn-off-pinlock-completely) · [Uninstall Guide](#complete-uninstallation-guide) · [7-Day Refresh](#weekly-7-day-refresh-free-apple-ids-only--10-seconds-nothing-to-re-configure) · [Troubleshooting](#troubleshooting--error-fixes) · [Diagnostic Logs](#how-to-grab-diagnostic-logs-if-something-unexpected-happens)
 
 ---
 
 ## Privacy & Safety (Read Before Starting)
 
 - **Apple ID for sideloading (Main or Burner — your choice):** Using your **main Apple ID** is perfectly fine, and a burner Apple ID is **not required**. Creating a separate free Apple ID is purely optional if you prefer not to sign into sideloading tools with your primary iCloud account. *(Either way, do **not** log out of your main Apple ID in iPhone Settings—you only sign in inside your sideloading tool on PC.)*
-- **Your pairing file stays on your PC and iPhone:** `PinLock-Setup.exe` creates a unique `PinLock.rppairing` file cryptographically tied to your iPhone and copies it into PinLock over USB. **Never share or upload your `.rppairing` file anywhere.**
+- **Your pairing file stays on your computer and iPhone:** PinLock Setup (`PinLock-Setup.exe` / `PinLock-Setup-macOS.dmg`) creates a unique `PinLock.rppairing` file cryptographically tied to your iPhone and copies it into PinLock over USB. **Never share or upload your `.rppairing` file anywhere.**
 - **No external VPN servers:** PinLock's WireGuard config routes **only** `10.7.0.1/32` back to `127.0.0.1` inside your own phone. Zero internet traffic leaves your device through WireGuard.
 
 ---
@@ -19,13 +21,13 @@ PinLock lets you set your iPhone's system-wide GPS location to any point on Eart
 ## What You Need Before Starting
 
 1. **iPhone** running **iOS 17 through iOS 27** (including iOS 26.4+ and iOS 27).
-2. **Windows 10/11 PC** (needed once for ~5 minutes to install & pair; with a free Apple ID, also needed once every 7 days for a 10-second app refresh — paid Apple Developer accounts last 1 year).
-3. **USB data cable** connecting your iPhone to your PC (charging-only cables won't work).
+2. **Windows 10/11 PC or Mac (macOS 12+, Apple Silicon or Intel)** — needed once for ~5 minutes to install & pair; with a free Apple ID, also needed once every 7 days for a 10-second app refresh (paid Apple Developer accounts last 1 year).
+3. **USB data cable** connecting your iPhone to your computer (charging-only cables won't work).
 4. **An Apple ID** (your **main Apple ID works perfectly fine** — a burner Apple ID is optional; 2FA enabled on a phone number/device so Apple allows free developer signing).
 5. **Free software:**
    - **On iPhone:** Install **[WireGuard](https://apps.apple.com/app/wireguard/id1441195209)** from the App Store (recommended free option; external loopback VPNs are also supported in **Settings → Advanced & Diagnostics**).
-   - **On Windows PC (if Apple USB drivers aren't already installed):** Install **[Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K)** (or iTunes) from the Microsoft Store so Windows can talk to your iPhone over USB *(skip if you already have Apple Devices or iTunes working)*.
-   - **On Windows PC (optional sideloader choice):** Download **[iLoader](https://github.com/nab138/iloader/releases)** (recommended free, simple tool to install `PinLock.ipa`, though **not required** — any iOS IPA sideloader such as Sideloadly, AltStore, SideStore, or Xcode works too).
+   - **On Windows PC only (if Apple USB drivers aren't already installed):** Install **[Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K)** (or iTunes) from the Microsoft Store so Windows can talk to your iPhone over USB *(skip on macOS, or on Windows if you already have Apple Devices or iTunes working)*.
+   - **On PC or Mac (optional sideloader choice):** Download **[iLoader](https://github.com/nab138/iloader/releases)** (recommended free, simple tool to install `PinLock.ipa`, though **not required** — any iOS IPA sideloader such as Sideloadly, AltStore, SideStore, or Xcode works too).
 
 ---
 
@@ -41,16 +43,18 @@ PinLock lets you set your iPhone's system-wide GPS location to any point on Eart
 
 ---
 
-### Step 2: Download PinLock Files on Your PC
+### Step 2: Download PinLock Files on Your Computer
 
-Open **Releases** on the right sidebar of this GitHub repository (click the latest release) and download **2 files**:
+Open **[Releases](../../releases)** on this GitHub repository (click the latest release) and download **2 files**:
 
-1. **`PinLock.ipa`**
-2. **`PinLock-Setup.exe`**
+1. **`PinLock.ipa`** *(for everyone)*
+2. Pick your computer's 1-click setup installer:
+   - **Windows:** **`PinLock-Setup.exe`**
+   - **macOS (Apple Silicon & Intel):** **`PinLock-Setup-macOS.dmg`**
 
-Put **`PinLock.ipa`** and **`PinLock-Setup.exe`** in the same folder (for example, your `Downloads` or a `PinLock` folder).
+Put **`PinLock.ipa`** and your installer in your `Downloads` or a `PinLock` folder.
 
-> *(Alternative if you want the absolute newest commit instead of a tagged release: open the **Actions** tab → click the top green **Build PinLock IPA** run → download **PinLock-ipa** and **PinLock-Setup-windows** and unzip them.)*
+> *(Alternative if you want the absolute newest commit instead of a tagged release: open the **Actions** tab → click the top green **Build PinLock IPA** run → download **PinLock-ipa** and **PinLock-Setup-windows** or **PinLock-Setup-macOS** and unzip them.)*
 
 ---
 
@@ -58,8 +62,8 @@ Put **`PinLock.ipa`** and **`PinLock-Setup.exe`** in the same folder (for exampl
 
 *(The steps below use **iLoader** because it is free and straightforward, though it isn't mandatory—any IPA sideloader such as Sideloadly, AltStore, SideStore, or Xcode works too.)*
 
-1. Run only **one** iPhone/USB management app at a time on your PC (close iTunes, Apple Devices, or any other sideloading/device manager before using iLoader or `PinLock-Setup.exe`).
-2. If you just installed **Apple Devices** from the Microsoft Store (skip if Apple USB drivers were already installed), open it once, plug in your iPhone via USB, unlock the iPhone, and tap **Trust This Computer**, then close it.
+1. Run only **one** iPhone/USB management app at a time on your computer (close iTunes, Apple Devices, Finder sync windows, or any other sideloading/device manager before using iLoader or `PinLock-Setup`).
+2. *(Windows only)* If you just installed **Apple Devices** from the Microsoft Store (skip on macOS, or on Windows if Apple USB drivers were already installed), open it once, plug in your iPhone via USB, unlock the iPhone, and tap **Trust This Computer**, then close it. On macOS, simply plug in via USB, unlock your iPhone, and tap **Trust** if prompted.
 3. Open **iLoader** on your PC (or your chosen sideloader).
 4. Click **Apple ID** (top-left) and sign in with your **Apple ID** — your **main Apple ID works fine**, or use an optional separate free Apple ID (complete any 2FA code prompt).
 5. In **Devices**, make sure your iPhone shows up (if it says *No devices found*, click **Refresh** or see [Troubleshooting](#troubleshooting--error-fixes) below).
@@ -72,19 +76,23 @@ Put **`PinLock.ipa`** and **`PinLock-Setup.exe`** in the same folder (for exampl
 
 ---
 
-### Step 4: Run 1-Click `PinLock-Setup.exe` (Pairs & Installs Into PinLock Automatically)
+### Step 4: Run 1-Click `PinLock-Setup` (Pairs & Installs Into PinLock Automatically)
 
 Keep your iPhone **plugged in via USB and unlocked on the Home Screen**:
 
-- Double-click **`PinLock-Setup.exe`**.
+- **On Windows:** Double-click **`PinLock-Setup.exe`**.
   - *(If Windows Defender SmartScreen says "Windows protected your PC", click **More info → Run anyway**.)*
+- **On macOS (Apple Silicon & Intel):**
+  1. Double-click **`PinLock-Setup-macOS.dmg`**, then drag **`PinLock-Setup.app`** into **Applications**.
+  2. Double-click **`PinLock-Setup.app`** — it opens Terminal automatically and runs setup.
+  - *(If macOS Gatekeeper says it cannot be verified: click **Done/Cancel**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to `PinLock-Setup.app`, then confirm **Open**.)*
 
-**What `PinLock-Setup.exe` does automatically:**
+**What `PinLock-Setup` does automatically:**
 1. Connects to your iPhone over USB and verifies Developer Mode is **ON**.
 2. Detects the installed PinLock app on your iPhone.
 3. Generates a fresh iOS 17–27 **Remote Pairing** file (tap **Allow** / **Trust** and enter your iPhone passcode if iOS prompts!).
 4. Pushes the pairing file directly into PinLock's internal storage and verifies the byte count.
-5. Saves an extra backup copy (`PinLock.rppairing`) next to `PinLock-Setup.exe`.
+5. Saves an extra backup copy (`PinLock.rppairing`) next to `PinLock-Setup.exe` on Windows, or inside your `~/Downloads` folder on macOS.
 
 Wait until you see **`ALL DONE!`** before pressing **Enter** and unplugging the USB cable.
 
@@ -145,7 +153,7 @@ To make sure PinLock is 100% turned off (not just unlocked) and using zero batte
 
 ---
 
-## Complete Uninstallation Guide (iPhone & PC)
+## Complete Uninstallation Guide
 
 ### On Your iPhone
 
@@ -156,10 +164,14 @@ To make sure PinLock is 100% turned off (not just unlocked) and using zero batte
 5. *(Optional)* Delete any backup `PinLock.rppairing` or `PinLock.conf` files you saved inside the iPhone **Files** app.
 6. *(Optional)* Turn off **Developer Mode** in **Settings → Privacy & Security → Developer Mode** → toggle **OFF** and restart your iPhone.
 
-### On Your Windows PC
+### On Your Computer (Windows & macOS)
 
-1. Delete **`PinLock.ipa`**, **`PinLock-Setup.exe`**, and any backup **`PinLock.rppairing`** file from your Downloads / PinLock folder (and empty the Recycle Bin if you want `PinLock.rppairing` permanently erased).
-2. *(Optional)* If you used **iLoader**, open it → click **Sign Out** (or delete stored pairing/settings), then uninstall your sideloader and **Apple Devices** via Windows **Settings → Apps → Installed apps** if you no longer need them.
+- **Windows:**
+  1. Delete **`PinLock.ipa`**, **`PinLock-Setup.exe`**, and any backup **`PinLock.rppairing`** file from your Downloads / PinLock folder (and empty the Recycle Bin if you want `PinLock.rppairing` permanently erased).
+  2. *(Optional)* If you used **iLoader**, open it → click **Sign Out** (or delete stored pairing/settings), then uninstall your sideloader and **Apple Devices** via Windows **Settings → Apps → Installed apps** if you no longer need them.
+- **macOS:**
+  1. Move **`PinLock.ipa`**, **`PinLock-Setup-macOS.dmg`**, **`PinLock-Setup.app`** (from Applications), and `~/Downloads/PinLock.rppairing` to **Trash** (and empty Trash).
+  2. *(Optional)* Sign out in your sideloader (e.g., **iLoader**) and move it to Trash if you no longer need it.
 
 ---
 
@@ -188,7 +200,8 @@ Apps signed with a **free** Apple ID expire after **7 days** (paid Apple Develop
 | **iLoader fails with Anisette / Server error** | Default Anisette server is temporarily busy. | Inside **iLoader → Settings → Anisette Server**, switch from `Jkcoxson` to **`iloader`** or **`StikStore`** and retry **Import IPA**. |
 | **iLoader says maximum 3 apps / App IDs reached** | Free Apple IDs only allow **3 sideloaded apps** active at a time. | Delete unused sideloaded apps from your iPhone, or sign in with a separate free Apple ID in iLoader. *(Using **Import IPA** directly means PinLock is only 1 app total!)* |
 | **Windows Defender says `"Windows protected your PC"`** | Unsigned open-source `.exe` downloaded from GitHub triggers Windows SmartScreen. | Click **More info → Run anyway** (or build `pinlock-cli` from source with Rust yourself). |
-| **`PinLock app was not found` in `PinLock-Setup.exe`** | `PinLock-Setup.exe` was run before `PinLock.ipa` finished installing, or the developer profile wasn't trusted yet. | Install `PinLock.ipa` with your sideloader (e.g. **iLoader**), trust it in iPhone Settings, then double-click `PinLock-Setup.exe` again (or manually import the saved `PinLock.rppairing` via the iPhone Files app inside **PinLock → Settings**). |
+| **macOS says `"PinLock-Setup.app" Not Opened` / unidentified developer** | Unsigned open-source app downloaded from GitHub triggers macOS Gatekeeper. | Open **System Settings → Privacy & Security** → click **Open Anyway** next to `PinLock-Setup.app` (or right-click → **Open**, or build `pinlock-cli` from source with Rust yourself). |
+| **`PinLock app was not found` in `PinLock-Setup`** | Setup ran before `PinLock.ipa` finished installing, or the developer profile wasn't trusted yet. | Install `PinLock.ipa` with your sideloader (e.g. **iLoader**), trust it in iPhone Settings, then run `PinLock-Setup.exe` / `PinLock-Setup.app` again (or manually import `PinLock.rppairing` via the iPhone Files app inside **PinLock → Settings**). |
 
 ---
 
@@ -216,5 +229,5 @@ Open **PinLock → Settings (gear icon) → Advanced & Diagnostics → Copy Diag
 
 - [rust-core/](rust-core) — Static Rust library (`pinlock_core`) with WireGuard `boringtun` UDP packet reflector (`10.7.0.2 ↔ 10.7.0.1`), Remote Pairing TLS-PSK CDTunnel + RSD client, DDI downloader/mounter, and fast offline-resilient reconnect supervisor.
 - [ios-app/](ios-app) — SwiftUI + MapKit iOS 17–27 app (`@Observable`, iOS 26 Liquid Glass with Material fallbacks, silent audio + background location keep-alive, `NWPathMonitor`, Bonjour discovery, onboarding & self-service settings).
-- [pinlock-cli/](pinlock-cli) — Windows USB companion tool (**`PinLock-Setup.exe`**): verifies Developer Mode, pairs via Remote Pairing over USB, auto-pushes `rp_pairing.plist` into PinLock via `HouseArrest`/`AFC`, and provides CLI location tests.
-- [.github/workflows/build-ipa.yml](.github/workflows/build-ipa.yml) — Automated cloud CI compiling `PinLock.ipa` and `PinLock-Setup.exe`, running unit tests, and publishing GitHub Releases on `v*` tags.
+- [pinlock-cli/](pinlock-cli) — Cross-platform USB companion tool (**`PinLock-Setup.exe`** for Windows & Universal **`PinLock-Setup-macOS.dmg`** for Apple Silicon/Intel Macs): verifies Developer Mode, pairs via Remote Pairing over USB, auto-pushes `rp_pairing.plist` into PinLock via `HouseArrest`/`AFC`, and provides CLI location tests.
+- [.github/workflows/build-ipa.yml](.github/workflows/build-ipa.yml) — Automated cloud CI compiling `PinLock.ipa`, `PinLock-Setup.exe`, and `PinLock-Setup-macOS.dmg`, running unit tests, and publishing GitHub Releases on `v*` tags.

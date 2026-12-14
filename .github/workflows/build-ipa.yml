@@ -111,8 +111,95 @@ jobs:
           path: dist/pinlock-cli.exe
           retention-days: 30
 
+  build-cli-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (Apple Silicon + Intel)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pinlock-cli
+
+      - name: Run macOS CLI unit tests
+        working-directory: pinlock-cli
+        run: cargo test
+
+      - name: Build Universal macOS binary (Apple Silicon + Intel)
+        working-directory: pinlock-cli
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+
+      - name: Package PinLock-Setup-macOS.dmg
+        run: |
+          rm -rf dist/dmg-stage
+          mkdir -p dist/dmg-stage/PinLock-Setup.app/Contents/MacOS
+          mkdir -p dist/dmg-stage/PinLock-Setup.app/Contents/Resources
+          lipo -create \
+            pinlock-cli/target/aarch64-apple-darwin/release/pinlock-cli \
+            pinlock-cli/target/x86_64-apple-darwin/release/pinlock-cli \
+            -output dist/dmg-stage/PinLock-Setup.app/Contents/MacOS/PinLock-Setup
+          chmod +x dist/dmg-stage/PinLock-Setup.app/Contents/MacOS/PinLock-Setup
+          cat > dist/dmg-stage/PinLock-Setup.app/Contents/Info.plist << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleDisplayName</key>
+            <string>PinLock Setup</string>
+            <key>CFBundleExecutable</key>
+            <string>PinLock-Setup</string>
+            <key>CFBundleIdentifier</key>
+            <string>org.pinlock.setup</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>PinLock Setup</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0.2</string>
+            <key>CFBundleVersion</key>
+            <string>2</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --sign - dist/dmg-stage/PinLock-Setup.app
+          lipo -info dist/dmg-stage/PinLock-Setup.app/Contents/MacOS/PinLock-Setup
+          codesign --verify --verbose dist/dmg-stage/PinLock-Setup.app
+          ln -s /Applications dist/dmg-stage/Applications
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "PinLock Setup" -srcfolder dist/dmg-stage -ov -format UDZO dist/PinLock-Setup-macOS.dmg; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Upload PinLock-Setup-macOS.dmg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PinLock-Setup-macOS
+          path: dist/PinLock-Setup-macOS.dmg
+          retention-days: 30
+
   release:
-    needs: [build-ipa, build-cli]
+    needs: [build-ipa, build-cli, build-cli-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -131,12 +218,14 @@ jobs:
             gh release upload "$TAG" --clobber \
               --repo "${{ github.repository }}" \
               release-assets/PinLock.ipa \
-              release-assets/PinLock-Setup.exe
+              release-assets/PinLock-Setup.exe \
+              release-assets/PinLock-Setup-macOS.dmg
           else
             gh release create "$TAG" \
               --repo "${{ github.repository }}" \
               --title "PinLock $TAG" \
               --generate-notes \
               release-assets/PinLock.ipa \
-              release-assets/PinLock-Setup.exe
+              release-assets/PinLock-Setup.exe \
+              release-assets/PinLock-Setup-macOS.dmg
           fi
