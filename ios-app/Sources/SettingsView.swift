@@ -68,6 +68,9 @@ struct SettingsView: View {
             .onChange(of: store.hideStartupDisclaimers) { _, hidden in
                 showLaunchReminders = !hidden
             }
+            .onChange(of: store.vpnAppChoice) { _, _ in
+                copiedConfig = false
+            }
             .onDisappear {
                 resetCopyTask?.cancel()
             }
@@ -87,8 +90,8 @@ struct SettingsView: View {
                         .font(.headline)
                     Text(
                         store.isReadyToLock
-                            ? "Pairing file installed. Connect to standard Wi-Fi and keep PinLock ON in WireGuard."
-                            : "Import PinLock.rppairing below, then turn PinLock ON in WireGuard."
+                            ? "Pairing file installed. Keep PinLock ON in \(store.vpnAppChoice.shortName) when locking."
+                            : "Import PinLock.rppairing below, then turn PinLock ON in \(store.vpnAppChoice.shortName)."
                     )
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -119,27 +122,70 @@ struct SettingsView: View {
                 )
             }
 
-            if let url = store.exportWgConfigURL() {
-                ShareLink(item: url) {
-                    Label("Send Config to WireGuard", systemImage: "square.and.arrow.up")
+            let vpnChoiceBinding = Binding<VpnAppChoice>(
+                get: { store.vpnAppChoice },
+                set: { store.selectVpnApp($0) }
+            )
+            Picker("Loopback VPN App", selection: vpnChoiceBinding) {
+                ForEach(VpnAppChoice.allCases) { choice in
+                    Text(choice.displayName).tag(choice)
                 }
             }
 
-            Button {
-                resetCopyTask?.cancel()
-                store.copyWgConfig()
-                copiedConfig = true
-                resetCopyTask = Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    guard !Task.isCancelled else { return }
-                    copiedConfig = false
+            if store.vpnAppChoice == .clashMi {
+                if let url = store.exportClashMiConfigURL() {
+                    ShareLink(item: url) {
+                        Label("Send Config to Clash Mi", systemImage: "square.and.arrow.up")
+                    }
                 }
-            } label: {
-                Label(
-                    copiedConfig ? "Copied WireGuard Config" : "Copy WireGuard Config",
-                    systemImage: copiedConfig ? "checkmark.circle.fill" : "doc.on.doc"
-                )
-                .foregroundStyle(copiedConfig ? .green : .accentColor)
+
+                Button {
+                    resetCopyTask?.cancel()
+                    store.copyClashMiConfig()
+                    copiedConfig = true
+                    resetCopyTask = Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        guard !Task.isCancelled else { return }
+                        copiedConfig = false
+                    }
+                } label: {
+                    Label(
+                        copiedConfig ? "Copied Clash Mi YAML" : "Copy Clash Mi YAML",
+                        systemImage: copiedConfig ? "checkmark.circle.fill" : "doc.on.doc"
+                    )
+                    .foregroundStyle(copiedConfig ? .green : .accentColor)
+                }
+
+                Text("Recommended: Activates offline (SOS / Airplane Mode) and on cellular once the Developer Image is mounted after a reboot. In Clash Mi, import with No Overwrite and switch the tunnel ON.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                if let url = store.exportWgConfigURL() {
+                    ShareLink(item: url) {
+                        Label("Send Config to WireGuard", systemImage: "square.and.arrow.up")
+                    }
+                }
+
+                Button {
+                    resetCopyTask?.cancel()
+                    store.copyWgConfig()
+                    copiedConfig = true
+                    resetCopyTask = Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        guard !Task.isCancelled else { return }
+                        copiedConfig = false
+                    }
+                } label: {
+                    Label(
+                        copiedConfig ? "Copied WireGuard Config" : "Copy WireGuard Config",
+                        systemImage: copiedConfig ? "checkmark.circle.fill" : "doc.on.doc"
+                    )
+                    .foregroundStyle(copiedConfig ? .green : .accentColor)
+                }
+
+                Text("Note: WireGuard refuses to activate during SOS/no-service and often fails on cellular. Switch to Clash Mi above for offline & cellular support.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             }
 
             LabeledContent("Background Location") {
@@ -187,7 +233,7 @@ struct SettingsView: View {
         } header: {
             Text("Connection Essentials")
         } footer: {
-            Text("Set Location to 'Always' and keep the PinLock switch ON in the WireGuard app so your pin does not drop when you lock your screen.")
+            Text("Set Location to 'Always' and keep the PinLock profile ON in \(store.vpnAppChoice.shortName) so your pin does not drop when you lock your screen.")
         }
     }
 
@@ -246,7 +292,7 @@ struct SettingsView: View {
         } header: {
             Text("Developer Disk Image Cache")
         } footer: {
-            Text("Caches Apple's ~70 MB Developer Disk Image on your iPhone so PinLock doesn't re-download it from GitHub. This does not enable connecting during SOS, Airplane Mode, or cellular-only — standard Wi-Fi is still required to activate WireGuard, connect Remote Pairing, and verify with Apple once after a reboot.")
+            Text("Caches Apple's ~70 MB Developer Disk Image on your iPhone so PinLock doesn't re-download it from GitHub. With Clash Mi, once mounted after a reboot (which needs brief internet once to verify with Apple), PinLock works offline in SOS, Airplane Mode, subways, and on cellular. (WireGuard still requires standard Wi-Fi.)")
         }
     }
 
@@ -292,36 +338,36 @@ struct SettingsView: View {
                 Label("Open 3-Step Setup Guide", systemImage: "book.pages")
             }
 
-            DisclosureGroup("Why does PinLock need Wi-Fi (and fail on SOS, cellular, or school Wi-Fi)?") {
-                Text("Official WireGuard refuses to activate from OFF when there is no internet (SOS / Airplane Mode), and Apple's iOS 26/27 Remote Pairing service is built for local Wi-Fi rather than cellular data alone. School or corporate Wi-Fi often uses 10.x.x.x subnets or blocks local routing — try switching Tunnel Subnet to 198.18.0.1 in Settings → Advanced & Diagnostics (and re-send the WireGuard config), or connect to standard Wi-Fi / another phone's Personal Hotspot. To hold a pin through a dead zone, lock while on Wi-Fi first and keep WireGuard ON.")
+            DisclosureGroup("Why is Clash Mi recommended & how does offline mode work?") {
+                Text("Clash Mi (free on the App Store) uses a native Mihomo loopback TUN (loopback-address), so unlike WireGuard it does NOT block activation when there is no internet and doesn't fail on WireGuard's local UDP listener over cellular.\n\nHow offline mode actually works: (1) Import PinLock-ClashMi.yaml into Clash Mi with No Overwrite and switch it ON. (2) After a full iPhone reboot, brief internet (Wi-Fi or cellular) is needed once so iOS can verify/mount Apple's Developer Disk Image (pre-caching the 70 MB image above saves re-downloading it). (3) After that single boot mount, Clash Mi works offline in SOS, Airplane Mode, subways, and on cellular. On restricted 10.x.x.x school/corporate Wi-Fi, try switching Tunnel Subnet to 198.19.0.1 in Settings → Advanced & Diagnostics and re-exporting.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
             }
 
             DisclosureGroup("When does my pinned location reset?") {
-                Text("Only when you tap Reset, swipe PinLock closed in the App Switcher, turn WireGuard off, or restart your phone. You can unplug USB, switch apps, and lock your screen normally.")
+                Text("Only when you tap Reset, swipe PinLock closed in the App Switcher, turn Clash Mi (or WireGuard) off, or restart your phone. You can unplug USB, switch apps, and lock your screen normally.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
             }
 
             DisclosureGroup("How do I refresh after 7 days?") {
-                Text("Apps signed with a free Apple ID expire every 7 days (paid Apple Developer accounts last 1 year). Plug your iPhone into your PC and re-import PinLock.ipa using your sideloader (e.g. iLoader). Your pairing file, WireGuard tunnel, and saved places remain intact.")
+                Text("Apps signed with a free Apple ID expire every 7 days (paid Apple Developer accounts last 1 year). Plug your iPhone into your PC and re-import PinLock.ipa using your sideloader (e.g. iLoader). Your pairing file, Clash Mi / WireGuard config, and saved places remain intact.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
             }
 
             DisclosureGroup("How do I completely turn off PinLock?") {
-                Text("1. Open PinLock and tap Reset (wait for Real GPS to appear).\n2. Swipe PinLock closed in the iOS App Switcher.\n3. Open the WireGuard app and switch PinLock OFF.\n\nPinLock performs a clean GPS reset without injecting old cached coordinates. If you are indoors with weak GPS/Wi-Fi and Apple Maps or Find My takes a moment to re-lock below 100 m accuracy, tap Refresh, step near a window, or toggle Airplane Mode ON for 5 seconds then OFF. If needed, turn WireGuard back ON and tap Force Reset GPS to Real Location above.")
+                Text("1. Open PinLock and tap Reset (wait for Real GPS to appear).\n2. Swipe PinLock closed in the iOS App Switcher.\n3. Open Clash Mi (or WireGuard) and switch PinLock OFF.\n\nPinLock performs a clean GPS reset without injecting old cached coordinates. If you are indoors with weak GPS/Wi-Fi and Apple Maps or Find My takes a moment to re-lock below 100 m accuracy, tap Refresh, step near a window, or toggle Airplane Mode ON for 5 seconds then OFF. If needed, turn Clash Mi (or WireGuard) back ON and tap Force Reset GPS to Real Location above.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
             }
 
             DisclosureGroup("How do I uninstall PinLock from iPhone & Computer?") {
-                Text("On iPhone: First reset your location in PinLock while WireGuard is ON. Next, open WireGuard and swipe left to delete the PinLock tunnel (and delete WireGuard if you no longer use it). Then delete the PinLock app from your Home Screen (this also removes its pairing file and cached Developer Disk Image), remove the developer profile for the Apple ID you used to sign PinLock in Settings → General → VPN & Device Management, and optionally turn Developer Mode OFF in Settings → Privacy & Security.\n\nOn Windows: Delete PinLock.ipa, PinLock-Setup.exe, and any backup PinLock.rppairing file, then optionally sign out of and uninstall your sideloader (e.g. iLoader) and Apple Devices.\n\nOn macOS: Move PinLock.ipa, PinLock-Setup-macOS.dmg, PinLock-Setup.app (in Applications), and ~/Downloads/PinLock.rppairing to Trash, then optionally sign out of and remove your sideloader.")
+                Text("On iPhone: First reset your location in PinLock while Clash Mi (or WireGuard) is ON. Next, open Clash Mi and delete the PinLock profile (or swipe left on PinLock in WireGuard to delete the tunnel, and delete the VPN app if unused). Then delete the PinLock app from your Home Screen (this also removes its pairing file and cached Developer Disk Image), remove the developer profile for the Apple ID you used to sign PinLock in Settings → General → VPN & Device Management, and optionally turn Developer Mode OFF in Settings → Privacy & Security.\n\nOn Windows: Delete PinLock.ipa, PinLock-Setup.exe, and any backup PinLock.rppairing file, then optionally sign out of and uninstall your sideloader (e.g. iLoader) and Apple Devices.\n\nOn macOS: Move PinLock.ipa, PinLock-Setup-macOS.dmg, PinLock-Setup.app (in Applications), and ~/Downloads/PinLock.rppairing to Trash, then optionally sign out of and remove your sideloader.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
@@ -339,7 +385,7 @@ struct SettingsView: View {
                 Label("Advanced & Diagnostics", systemImage: "wrench.and.screwdriver")
             }
         } footer: {
-            Text("On-device pairing, port configuration, WireGuard server controls, and troubleshooting logs.")
+            Text("On-device pairing, port configuration, tunnel subnet settings, and troubleshooting logs.")
         }
     }
 }

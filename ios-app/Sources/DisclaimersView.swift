@@ -13,17 +13,17 @@ struct PinLockDisclaimer: Identifiable, Sendable {
             id: "keep_alive",
             icon: "bolt.shield.fill",
             tint: .orange,
-            title: "Keep PinLock & WireGuard Alive",
-            shortSummary: "Swiping PinLock closed, turning WireGuard off, rebooting, or letting a free 7-day certificate expire reverts your phone to real GPS.",
-            detailedDescription: "PinLock holds your virtual location through a live on-device WireGuard loopback session. Your pin immediately drops back to real GPS if you swipe PinLock away in the App Switcher, flip PinLock OFF in WireGuard (or turn on another VPN), restart your iPhone, or let a free Apple ID 7-day signing certificate expire. Set Location permission to Always if you want locks to hold while the screen is off or in other apps."
+            title: "Keep PinLock & Loopback VPN Alive",
+            shortSummary: "Swiping PinLock closed, turning Clash Mi (or WireGuard) off, rebooting, or letting a free 7-day certificate expire reverts your phone to real GPS.",
+            detailedDescription: "PinLock holds your virtual location through an active on-device loopback tunnel (Clash Mi or WireGuard). Your pin immediately drops back to real GPS if you swipe PinLock away in the App Switcher, switch Clash Mi / WireGuard OFF (or turn on another VPN), restart your iPhone, or let a free Apple ID 7-day signing certificate expire. Set Location permission to Always if you want locks to hold while the screen is off or in other apps."
         ),
         PinLockDisclaimer(
-            id: "wifi_network_limits",
-            icon: "wifi.exclamationmark",
+            id: "vpn_choice_and_offline",
+            icon: "bolt.horizontal.circle.fill",
             tint: .indigo,
-            title: "Wi-Fi Required (SOS, Cellular & School Wi-Fi)",
-            shortSummary: "Standard Wi-Fi is needed to turn WireGuard ON and connect. SOS/no-service, cellular-only, and some school/corporate Wi-Fi networks can block it.",
-            detailedDescription: "Official WireGuard on iOS refuses to activate from OFF during SOS / Airplane Mode (no internet), and Apple's iOS 26/27 Remote Pairing service is built for local Wi-Fi rather than cellular data. Restricted school or corporate Wi-Fi networks often use 10.x.x.x subnets or block local traffic — if school Wi-Fi fails, try switching Tunnel Subnet to 198.18.0.1 in Settings → Advanced & Diagnostics (and re-sending the WireGuard config), or use a standard Wi-Fi / Personal Hotspot. Pre-lock on Wi-Fi before entering dead zones and avoid toggling WireGuard off."
+            title: "Clash Mi (Offline) vs. WireGuard (Wi-Fi)",
+            shortSummary: "Clash Mi (recommended) activates offline in SOS/Airplane Mode and works on cellular once mounted after a reboot. WireGuard refuses to start during SOS and often fails on cellular.",
+            detailedDescription: "Clash Mi uses a native on-device Mihomo TUN loopback (loopback-address), so it handles 10.7.0.1 / 198.19.0.1 reflection directly inside Clash Mi without any remote server or in-app UDP listener. Two key notes for Clash Mi: (1) choose No Overwrite when importing PinLock-ClashMi.yaml so Clash Mi keeps the loopback rules, and (2) after a full iPhone restart, brief internet is still needed once so iOS can verify and mount Apple's Developer Disk Image — after that single boot mount, Clash Mi works offline in SOS, Airplane Mode, subways, and on cellular. Official WireGuard refuses to switch ON with no internet and often drops on cellular or restricted Wi-Fi."
         ),
         PinLockDisclaimer(
             id: "no_jump_protection",
@@ -39,7 +39,7 @@ struct PinLockDisclaimer: Identifiable, Sendable {
             tint: .blue,
             title: "GPS Only — Not an IP / Streaming VPN",
             shortSummary: "Changes your GPS coordinates, not your IP address — streaming apps like Netflix won't change regions, and turning on another VPN disconnects PinLock.",
-            detailedDescription: "PinLock's WireGuard profile only loops local Apple pairing traffic inside your iPhone (10.7.0.1/32 to 127.0.0.1). All normal internet traffic continues using your real Wi-Fi or cellular IP address, so IP-based region checks (such as Netflix catalogs) do not change. Also, iOS allows only one active VPN at a time, so starting another VPN disconnects PinLock."
+            detailedDescription: "PinLock's loopback profile only intercepts local Apple pairing traffic inside your iPhone (10.7.0.1/32 or 198.19.0.1/32 — Clash Mi routes everything else DIRECT, and WireGuard loops only that /32 to 127.0.0.1). All normal internet traffic continues using your real Wi-Fi or cellular IP address, so IP-based region checks (such as Netflix catalogs) do not change. Also, iOS allows only one active VPN at a time, so starting another VPN disconnects PinLock."
         ),
         PinLockDisclaimer(
             id: "motion_sensors",
@@ -54,8 +54,8 @@ struct PinLockDisclaimer: Identifiable, Sendable {
             icon: "location.magnifyingglass",
             tint: .teal,
             title: "Wait for \"Real GPS\" on Reset",
-            shortSummary: "Wait until PinLock says Real GPS before turning WireGuard off. If Maps or Find My lags indoors, enable Wi-Fi or toggle Airplane Mode for 5s.",
-            detailedDescription: "PinLock performs a clean GPS reset without injecting old cached coordinates. Always wait for the top status pill to show Real GPS before closing PinLock or switching WireGuard off. Deep indoors without satellite reception, iOS can briefly fall back to coarse cell-tower accuracy (>100 m), which makes Find My wait until a <=100 m Wi-Fi or GPS fix arrives — tap Refresh, turn Wi-Fi on, step near a window, or toggle Airplane Mode ON for 5 seconds then OFF."
+            shortSummary: "Wait until PinLock says Real GPS before turning Clash Mi/WireGuard off. If Maps or Find My lags indoors, enable Wi-Fi or toggle Airplane Mode for 5s.",
+            detailedDescription: "PinLock performs a clean GPS reset without injecting old cached coordinates. Always wait for the top status pill to show Real GPS before closing PinLock or switching Clash Mi / WireGuard off. Deep indoors without satellite reception, iOS can briefly fall back to coarse cell-tower accuracy (>100 m), which makes Find My wait until a <=100 m Wi-Fi or GPS fix arrives — tap Refresh, turn Wi-Fi on, step near a window, or toggle Airplane Mode ON for 5 seconds then OFF."
         ),
         PinLockDisclaimer(
             id: "parental_mdm",

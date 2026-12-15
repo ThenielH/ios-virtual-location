@@ -471,8 +471,9 @@ async fn cmd_setup() -> Result<(), String> {
             println!(" Your iPhone is now paired! Do NOT share {}.", backup_path.display());
             println!("\n Next steps on your iPhone:");
             println!("   1. Open PinLock (Settings should already show 'Device Pairing: Ready').");
-            println!("   2. Tap 'Send Config to WireGuard' -> import it in WireGuard.");
-            println!("   3. Switch PinLock ON inside WireGuard and tap Lock Location Here!");
+            println!("   2. Recommended: Tap 'Send Config to Clash Mi' -> import (choose No Overwrite) -> switch ON.");
+            println!("      (Works offline in SOS/Airplane Mode & on cellular; WireGuard is also selectable.)");
+            println!("   3. Return to PinLock and tap Lock Location Here!");
             println!("============================================================\n");
         }
         None => {

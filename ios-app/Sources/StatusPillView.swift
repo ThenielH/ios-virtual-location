@@ -32,12 +32,13 @@ struct StatusPillView: View {
                             .lineLimit(1)
 
                         if store.isLocked && !store.isOnline {
-                            Text("NO SIGNAL")
+                            let isClashMi = store.vpnAppChoice == .clashMi
+                            Text(isClashMi ? "OFFLINE" : "NO SIGNAL")
                                 .font(.caption.bold())
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(isClashMi ? .green : .orange)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(.orange.opacity(0.16), in: Capsule())
+                                .background((isClashMi ? Color.green : Color.orange).opacity(0.16), in: Capsule())
                         }
                     }
 

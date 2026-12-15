@@ -228,7 +228,7 @@ struct BottomActionCard: View {
                     Text("2-Step Setup Needed")
                         .font(.subheadline.bold())
                         .foregroundStyle(.primary)
-                    Text("Import your pairing file & turn WireGuard ON to enable locking.")
+                    Text("Import your pairing file & turn \(store.vpnAppChoice.shortName) ON to enable locking.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
@@ -306,7 +306,11 @@ struct BottomActionCard: View {
                 Image(systemName: "bolt.shield.fill")
                     .font(.caption)
                     .foregroundStyle(.green)
-                Text("Keep PinLock open & WireGuard ON · Standard Wi-Fi needed to connect")
+                Text(
+                    store.vpnAppChoice == .clashMi
+                        ? "Keep PinLock open & Clash Mi ON · Works offline & on cellular"
+                        : "Keep PinLock open & WireGuard ON · Switch to Clash Mi for offline"
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

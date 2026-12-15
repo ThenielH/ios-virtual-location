@@ -6,11 +6,18 @@ struct AdvancedSettingsView: View {
     @State private var deviceIPInput = "10.7.0.1"
     @State private var subnetPreset = "10.7.0.1"
     @State private var rpPortInput = "49152"
-    @State private var useInternalWG = true
+    @State private var useInternalWG = false
     @State private var copiedLogs = false
     @State private var didAppear = false
     @State private var resetLogsTask: Task<Void, Never>?
     @FocusState private var focusedField: Field?
+
+    private func presetForIP(_ ip: String, internalWg: Bool) -> String {
+        if ip == "10.7.0.1" || ip == "198.19.0.1" {
+            return ip
+        }
+        return internalWg ? "10.7.0.1" : "custom"
+    }
 
     private enum Field {
         case port
@@ -28,9 +35,9 @@ struct AdvancedSettingsView: View {
         .onAppear {
             didAppear = false
             deviceIPInput = store.status.device_ip
-            subnetPreset = store.status.device_ip == "198.18.0.1" ? "198.18.0.1" : "10.7.0.1"
-            rpPortInput = String(store.status.rp_port)
             useInternalWG = store.status.use_internal_wg
+            subnetPreset = presetForIP(store.status.device_ip, internalWg: store.status.use_internal_wg)
+            rpPortInput = String(store.status.rp_port)
             store.isViewingDiagnostics = true
             store.refreshLogsNow()
             didAppear = true
@@ -42,9 +49,13 @@ struct AdvancedSettingsView: View {
         .onChange(of: store.status.rp_port) { _, newPort in
             rpPortInput = String(newPort)
         }
+        .onChange(of: store.status.use_internal_wg) { _, newInternal in
+            useInternalWG = newInternal
+            subnetPreset = presetForIP(deviceIPInput, internalWg: newInternal)
+        }
         .onChange(of: store.status.device_ip) { _, newIP in
             deviceIPInput = newIP
-            subnetPreset = newIP == "198.18.0.1" ? "198.18.0.1" : "10.7.0.1"
+            subnetPreset = presetForIP(newIP, internalWg: useInternalWG)
         }
     }
 
@@ -121,37 +132,45 @@ struct AdvancedSettingsView: View {
     private var tunnelSection: some View {
         Section {
             Picker("Loopback VPN Mode", selection: $useInternalWG) {
-                Text("Built-in WireGuard (App Store)").tag(true)
-                Text("External Loopback VPN").tag(false)
+                Text("Clash Mi / External Loopback").tag(false)
+                Text("WireGuard (Built-in Server)").tag(true)
             }
             .onChange(of: useInternalWG) { _, newValue in
                 guard didAppear, newValue != store.status.use_internal_wg else { return }
                 let targetIP: String
                 if newValue {
-                    targetIP = deviceIPInput == "198.18.0.1" ? "198.18.0.1" : "10.7.0.1"
+                    targetIP = deviceIPInput == "198.19.0.1" ? "198.19.0.1" : "10.7.0.1"
                     subnetPreset = targetIP
                     deviceIPInput = targetIP
                 } else {
                     targetIP = deviceIPInput
+                    subnetPreset = presetForIP(targetIP, internalWg: false)
                 }
                 store.setTunnelConfig(deviceIP: targetIP, useInternalWG: newValue)
             }
 
+            Picker("Tunnel Subnet", selection: $subnetPreset) {
+                Text("Standard (10.7.0.1)").tag("10.7.0.1")
+                Text("School / Enterprise Safe (198.19.0.1)").tag("198.19.0.1")
+                if !useInternalWG && subnetPreset == "custom" {
+                    Text("Custom (\(deviceIPInput))").tag("custom")
+                }
+            }
+            .onChange(of: subnetPreset) { _, newPreset in
+                guard didAppear, newPreset != "custom", newPreset != store.status.device_ip else { return }
+                deviceIPInput = newPreset
+                store.setTunnelConfig(deviceIP: newPreset, useInternalWG: useInternalWG)
+            }
+
+            Text(
+                useInternalWG
+                    ? "After changing subnet, delete the old PinLock tunnel in WireGuard, then tap Settings → Send Config to WireGuard."
+                    : "After changing subnet, re-send PinLock-ClashMi.yaml to Clash Mi (import with No Overwrite) and restart the tunnel."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
             if useInternalWG {
-                Picker("Tunnel Subnet", selection: $subnetPreset) {
-                    Text("Standard (10.7.0.1)").tag("10.7.0.1")
-                    Text("School / Enterprise Safe (198.18.0.1)").tag("198.18.0.1")
-                }
-                .onChange(of: subnetPreset) { _, newPreset in
-                    guard didAppear, newPreset != store.status.device_ip else { return }
-                    deviceIPInput = newPreset
-                    store.setTunnelConfig(deviceIP: newPreset, useInternalWG: true)
-                }
-
-                Text("After changing subnet, delete the old PinLock tunnel in WireGuard, then tap Settings → Send Config to WireGuard.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
                 LabeledContent("Local Loopback Server") {
                     Text(store.status.wg_running ? "Listening (:\(store.status.wg_port))" : "Stopped")
                         .foregroundStyle(store.status.wg_running ? .green : .secondary)
@@ -168,7 +187,7 @@ struct AdvancedSettingsView: View {
                 }
             } else {
                 HStack {
-                    Text("Device Tunnel IP")
+                    Text("Custom Tunnel IP")
                     Spacer()
                     TextField("10.7.0.1", text: $deviceIPInput)
                         .keyboardType(.numbersAndPunctuation)
@@ -176,7 +195,7 @@ struct AdvancedSettingsView: View {
                         .frame(width: 130)
                         .focused($focusedField, equals: .ip)
                 }
-                Button("Save Tunnel IP") {
+                Button("Save Custom Tunnel IP") {
                     focusedField = nil
                     store.setTunnelConfig(deviceIP: deviceIPInput, useInternalWG: false)
                 }
@@ -184,7 +203,7 @@ struct AdvancedSettingsView: View {
         } header: {
             Text("Tunnel Engine")
         } footer: {
-            Text("Use 198.18.0.1 if school or corporate Wi-Fi already uses 10.x.x.x addresses or blocks 10.7.0.1.")
+            Text("198.19.0.1 avoids 10.x.x.x school/corporate Wi-Fi conflicts and Clash Mi's 198.18.0.0/16 Fake-IP range.")
         }
     }
 

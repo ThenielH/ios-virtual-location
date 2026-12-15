@@ -2,6 +2,31 @@ import Foundation
 import MapKit
 import SwiftUI
 
+enum VpnAppChoice: String, CaseIterable, Identifiable, Sendable {
+    case clashMi = "clash_mi"
+    case wireguard = "wireguard"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .clashMi: return "Clash Mi (Recommended)"
+        case .wireguard: return "WireGuard"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .clashMi: return "Clash Mi"
+        case .wireguard: return "WireGuard"
+        }
+    }
+
+    var usesInternalWg: Bool {
+        self == .wireguard
+    }
+}
+
 enum MapStyleChoice: Int, CaseIterable, Sendable {
     case standard
     case hybrid
@@ -100,7 +125,7 @@ struct EngineStatusPayload: Codable, Equatable, Sendable {
         let cached = try container.decodeIfPresent(Bool.self, forKey: .has_cached_ddi) ?? false
         has_cached_ddi = cached
         device_ip = try container.decodeIfPresent(String.self, forKey: .device_ip) ?? "10.7.0.1"
-        use_internal_wg = try container.decodeIfPresent(Bool.self, forKey: .use_internal_wg) ?? true
+        use_internal_wg = try container.decodeIfPresent(Bool.self, forKey: .use_internal_wg) ?? false
         rp_port = try container.decodeIfPresent(UInt16.self, forKey: .rp_port) ?? 49152
         ddi_status = try container.decodeIfPresent(String.self, forKey: .ddi_status)
             ?? (cached ? "ready" : "not_downloaded")
@@ -120,7 +145,7 @@ struct EngineStatusPayload: Codable, Equatable, Sendable {
         pairing_mode: "none",
         has_cached_ddi: false,
         device_ip: "10.7.0.1",
-        use_internal_wg: true,
+        use_internal_wg: false,
         rp_port: 49152,
         ddi_status: "not_downloaded",
         ddi_message: "Not downloaded yet (~70 MB)",

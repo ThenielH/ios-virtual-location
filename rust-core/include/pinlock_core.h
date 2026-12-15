@@ -12,6 +12,7 @@ int32_t pinlock_init(const char *data_dir);
 int32_t pinlock_has_pairing_file(void);
 int32_t pinlock_save_pairing_file(const uint8_t *bytes, size_t len);
 char *pinlock_get_wg_config(void);
+char *pinlock_get_clash_mi_config(void);
 int32_t pinlock_set_config(const char *device_ip, int32_t use_internal_wg);
 int32_t pinlock_set_rp_port(uint16_t port);
 int32_t pinlock_pair_on_device(void);

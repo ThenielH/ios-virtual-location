@@ -160,7 +160,9 @@ struct SearchBarView: View {
             Text(
                 store.isOnline
                     ? "Try a street address, neighborhood, or tap the map directly."
-                    : "Connect to Wi-Fi to search or start a lock. You can still pick a Saved Place, enter coordinates, or tap the map."
+                    : (store.vpnAppChoice == .clashMi
+                        ? "Map search needs internet, but Clash Mi lets you lock Saved Places, coordinates, or map pins offline."
+                        : "Connect to Wi-Fi to search or lock with WireGuard (or switch to Clash Mi in Settings for offline use).")
             )
             .font(.footnote)
             .foregroundStyle(.secondary)

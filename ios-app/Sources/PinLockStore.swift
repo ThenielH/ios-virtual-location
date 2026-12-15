@@ -24,6 +24,7 @@ final class PinLockStore {
     var hasSeenOnboarding: Bool
     var hideStartupDisclaimers: Bool
     var hasDismissedDisclaimersThisLaunch = false
+    var vpnAppChoice: VpnAppChoice = .clashMi
 
     var isWaitingForRealFix = false
     var realLocationAccuracy: CLLocationAccuracy?
@@ -42,6 +43,7 @@ final class PinLockStore {
     @ObservationIgnored private let favoritesKey = "pinlock.savedLocations.v1"
     @ObservationIgnored private let onboardingKey = "pinlock.hasSeenOnboarding.v1"
     @ObservationIgnored private let hideDisclaimersKey = "pinlock.hideStartupDisclaimers.v1"
+    @ObservationIgnored private let vpnAppChoiceKey = "pinlock.vpnAppChoice.v1"
     @ObservationIgnored private var lastResetAt: Date = .distantPast
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private var geocodeTask: Task<Void, Never>?
@@ -67,6 +69,20 @@ final class PinLockStore {
         bonjour.start()
         networkMonitor.start()
         refreshNow()
+        if let savedVpn = UserDefaults.standard.string(forKey: vpnAppChoiceKey),
+           let parsedVpn = VpnAppChoice(rawValue: savedVpn)
+        {
+            vpnAppChoice = parsedVpn
+            if parsedVpn.usesInternalWg != status.use_internal_wg {
+                _ = status.device_ip.withCString { cstr in
+                    pinlock_set_config(cstr, parsedVpn.usesInternalWg ? 1 : 0)
+                }
+                refreshNow()
+            }
+        } else {
+            vpnAppChoice = status.use_internal_wg ? .wireguard : .clashMi
+            UserDefaults.standard.set(vpnAppChoice.rawValue, forKey: vpnAppChoiceKey)
+        }
     }
 
     var isLocked: Bool {
@@ -121,14 +137,14 @@ final class PinLockStore {
         switch status.state {
         case "locked":
             if !isOnline {
-                return "Pinned · No signal (keep WireGuard ON)"
+                return vpnAppChoice == .clashMi ? "Pinned · Offline via Clash Mi" : "Pinned · No signal (keep WireGuard ON)"
             }
             if let live = liveCoordinate {
                 return String(format: "Active · %.4f, %.4f", live.latitude, live.longitude)
             }
             return "Active · Stays locked until Reset"
         case "starting_vpn":
-            return "Waking local WireGuard tunnel…"
+            return vpnAppChoice == .clashMi ? "Waking local loopback…" : "Waking local WireGuard tunnel…"
         case "connecting":
             return "Connecting on-device loopback…"
         case "mounting_ddi":
@@ -158,22 +174,26 @@ final class PinLockStore {
         if raw.contains("timed out")
             || raw.contains("refused")
             || raw.contains("10.7.0.1")
+            || raw.contains("198.19.0.1")
             || raw.contains("198.18.0.1")
             || raw.contains(status.device_ip.lowercased())
             || raw.contains("cannot connect")
         {
-            return "Ensure WireGuard is ON and connected to standard Wi-Fi. Cellular-only, SOS, and some school/corporate Wi-Fi networks block the local tunnel (try 198.18.0.1 in Advanced Settings)."
+            if vpnAppChoice == .clashMi {
+                return "Open Clash Mi, make sure the PinLock profile is imported with No Overwrite, and switch it ON. On restricted school Wi-Fi, try 198.19.0.1 in Advanced Settings."
+            }
+            return "Ensure WireGuard is ON and connected to standard Wi-Fi. For offline / SOS / cellular use, switch to Clash Mi in Settings."
         }
         if raw.contains("validate") || raw.contains("pair") || raw.contains("brokenpipe") {
             return "Pairing check failed — open Settings and re-import PinLock.rppairing."
         }
         if raw.contains("download") || raw.contains("ddi") {
-            return "Couldn't download Developer Disk Image — check Wi-Fi and retry."
+            return "Couldn't download Developer Disk Image — check Wi-Fi/cellular and retry."
         }
         if raw.contains("wireguard") {
             return "Local WireGuard listener could not start. Check Settings."
         }
-        return "Could not connect — ensure WireGuard is ON, then tap Retry."
+        return "Could not connect — ensure \(vpnAppChoice.shortName) is ON, then tap Retry."
     }
 
     var realFixRecoveryMessage: String {
@@ -309,14 +329,16 @@ final class PinLockStore {
             {
                 keepAlive.setKeepAliveActive(false)
                 keepAlive.forceRefreshRealLocation()
-                if decoded.message.lowercased().contains("wireguard") {
+                if decoded.message.lowercased().contains("wireguard")
+                    || decoded.message.lowercased().contains("clash mi")
+                {
                     isWaitingForRealFix = false
                     showRealFixRecoveryHint = false
                     realFixHintTask?.cancel()
                     warningHaptic += 1
                     showToast(
                         "PinLock Stopped",
-                        subtitle: "Turn WireGuard ON & tap Force Reset GPS if stuck",
+                        subtitle: "Turn \(vpnAppChoice.shortName) ON & tap Force Reset GPS if stuck",
                         icon: "exclamationmark.triangle.fill",
                         style: .warning
                     )
@@ -466,7 +488,7 @@ final class PinLockStore {
             showToast("Could Not Start Lock", subtitle: "Open Settings to verify setup", icon: "xmark.circle.fill", style: .error)
         } else {
             if !wasLocked {
-                showToast("Locking Location…", subtitle: "Connecting through WireGuard tunnel", icon: "lock.rotation", style: .info)
+                showToast("Locking Location…", subtitle: "Connecting through \(vpnAppChoice.shortName) tunnel", icon: "lock.rotation", style: .info)
             } else {
                 showToast("Pin Moved", subtitle: selectedPlaceName ?? String(format: "%.4f, %.4f", coord.latitude, coord.longitude), icon: "mappin.and.ellipse", style: .info)
             }
@@ -518,7 +540,7 @@ final class PinLockStore {
             errorHaptic += 1
             showToast(
                 "Could Not Start Reset",
-                subtitle: "Turn WireGuard ON and try again",
+                subtitle: "Turn \(vpnAppChoice.shortName) ON and try again",
                 icon: "exclamationmark.triangle.fill",
                 style: .error
             )
@@ -555,14 +577,29 @@ final class PinLockStore {
         refreshNow()
     }
 
+    func selectVpnApp(_ choice: VpnAppChoice) {
+        vpnAppChoice = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: vpnAppChoiceKey)
+        setTunnelConfig(deviceIP: status.device_ip, useInternalWG: choice.usesInternalWg)
+    }
+
     func setTunnelConfig(deviceIP: String, useInternalWG: Bool) {
+        let resolvedChoice: VpnAppChoice = useInternalWG ? .wireguard : .clashMi
+        vpnAppChoice = resolvedChoice
+        UserDefaults.standard.set(resolvedChoice.rawValue, forKey: vpnAppChoiceKey)
+
         let rc = deviceIP.withCString { cstr in
             pinlock_set_config(cstr, useInternalWG ? 1 : 0)
         }
         refreshNow()
         if rc == 0 {
             successHaptic += 1
-            showToast("Tunnel Setting Saved", subtitle: useInternalWG ? "Built-in WireGuard mode" : "External VPN (\(deviceIP))", icon: "checkmark.circle.fill", style: .success)
+            showToast(
+                "Tunnel Setting Saved",
+                subtitle: useInternalWG ? "WireGuard mode (\(deviceIP))" : "Clash Mi / Loopback mode (\(deviceIP))",
+                icon: "checkmark.circle.fill",
+                style: .success
+            )
         } else {
             errorHaptic += 1
             showToast("Invalid IP Address", subtitle: "Check the address and try again", icon: "xmark.circle.fill", style: .error)
@@ -587,7 +624,7 @@ final class PinLockStore {
             showToast("Pairing Started…", subtitle: "Tap Allow if iOS asks permission", icon: "link.badge.plus", style: .info)
         } else {
             errorHaptic += 1
-            showToast("Could Not Start Pairing", subtitle: "Make sure WireGuard is turned ON", icon: "xmark.circle.fill", style: .error)
+            showToast("Could Not Start Pairing", subtitle: "Make sure \(vpnAppChoice.shortName) is turned ON", icon: "xmark.circle.fill", style: .error)
         }
     }
 
@@ -621,6 +658,18 @@ final class PinLockStore {
         showToast("WireGuard Config Copied", subtitle: "Paste or create tunnel in WireGuard", icon: "doc.on.doc.fill", style: .success)
     }
 
+    func clashMiConfigText() -> String {
+        takeRustString(pinlock_get_clash_mi_config())
+    }
+
+    func copyClashMiConfig() {
+        let yaml = clashMiConfigText()
+        guard !yaml.isEmpty else { return }
+        UIPasteboard.general.string = yaml
+        successHaptic += 1
+        showToast("Clash Mi YAML Copied", subtitle: "Import in Clash Mi with No Overwrite", icon: "doc.on.doc.fill", style: .success)
+    }
+
     func copyCoordinates(_ coord: CLLocationCoordinate2D) {
         let formatted = String(format: "%.6f, %.6f", coord.latitude, coord.longitude)
         UIPasteboard.general.string = formatted
@@ -641,6 +690,18 @@ final class PinLockStore {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("PinLock.conf")
         do {
             try conf.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    func exportClashMiConfigURL() -> URL? {
+        let yaml = clashMiConfigText()
+        guard !yaml.isEmpty else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("PinLock-ClashMi.yaml")
+        do {
+            try yaml.write(to: url, atomically: true, encoding: .utf8)
             return url
         } catch {
             return nil

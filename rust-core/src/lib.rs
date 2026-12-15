@@ -69,6 +69,14 @@ pub extern "C" fn pinlock_get_wg_config() -> *mut c_char {
 }
 
 #[no_mangle]
+pub extern "C" fn pinlock_get_clash_mi_config() -> *mut c_char {
+    match engine() {
+        Ok(e) => into_c_string(e.get_clash_mi_config()),
+        Err(_) => into_c_string(String::new()),
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn pinlock_set_config(device_ip: *const c_char, use_internal_wg: i32) -> i32 {
     let Some(ip) = cstr_to_str(device_ip) else {
         return -1;

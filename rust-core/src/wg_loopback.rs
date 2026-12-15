@@ -98,6 +98,49 @@ impl WgKeyBundle {
     }
 }
 
+/// Renders a standalone, zero-proxy Mihomo YAML configuration for Clash Mi on iOS
+/// using `tun.loopback-address` so only `device_ip/32` enters the TUN and reflects
+/// locally without a remote proxy server or in-app UDP reflector.
+pub fn render_clash_mi_loopback_yaml(device_ip: &str) -> String {
+    let (client, device) = derive_tunnel_pair(device_ip);
+    let client_ip = Ipv4Addr::from(client);
+    let device_v4 = Ipv4Addr::from(device);
+    let lines = [
+        "mode: rule".to_string(),
+        "log-level: warning".to_string(),
+        "ipv6: false".to_string(),
+        "dns:".to_string(),
+        "  enable: false".to_string(),
+        "tun:".to_string(),
+        "  enable: true".to_string(),
+        "  stack: gvisor".to_string(),
+        "  auto-route: true".to_string(),
+        "  auto-detect-interface: false".to_string(),
+        "  inet4-address:".to_string(),
+        format!("    - {client_ip}/30"),
+        "  route-address:".to_string(),
+        format!("    - {device_v4}/32"),
+        "  loopback-address:".to_string(),
+        format!("    - {device_v4}"),
+        "proxies:".to_string(),
+        "  - name: Local-Stub".to_string(),
+        "    type: socks5".to_string(),
+        "    server: 127.0.0.1".to_string(),
+        "    port: 1080".to_string(),
+        "proxy-groups:".to_string(),
+        "  - name: PinLock".to_string(),
+        "    type: select".to_string(),
+        "    proxies:".to_string(),
+        "      - DIRECT".to_string(),
+        "rules:".to_string(),
+        format!("  - IP-CIDR,{device_v4}/32,DIRECT,no-resolve"),
+        "  - MATCH,DIRECT".to_string(),
+    ];
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
 /// Derives a `/30` client and device IPv4 pair from `device_ip`.
 /// Falls back to `10.7.0.2 <-> 10.7.0.1` if `device_ip` is not a valid IPv4 address.
 pub fn derive_tunnel_pair(device_ip: &str) -> ([u8; 4], [u8; 4]) {
@@ -568,20 +611,45 @@ mod tests {
         assert_eq!(derive_tunnel_pair("10.7.0.1"), ([10, 7, 0, 2], [10, 7, 0, 1]));
         assert_eq!(derive_tunnel_pair("198.18.0.1"), ([198, 18, 0, 2], [198, 18, 0, 1]));
         assert_eq!(derive_tunnel_pair("198.18.0.2"), ([198, 18, 0, 1], [198, 18, 0, 2]));
+        assert_eq!(derive_tunnel_pair("198.19.0.1"), ([198, 19, 0, 2], [198, 19, 0, 1]));
         assert_eq!(derive_tunnel_pair("invalid"), ([10, 7, 0, 2], [10, 7, 0, 1]));
 
         let bundle = WgKeyBundle::generate();
-        let conf = bundle.render_client_conf_for(51820, "198.18.0.1");
-        assert!(conf.contains("Address = 198.18.0.2/30"));
+        let conf = bundle.render_client_conf_for(51820, "198.19.0.1");
+        assert!(conf.contains("Address = 198.19.0.2/30"));
         assert!(conf.contains("MTU = 1280"));
-        assert!(conf.contains("AllowedIPs = 198.18.0.1/32"));
+        assert!(conf.contains("AllowedIPs = 198.19.0.1/32"));
 
-        let mut pkt = make_ipv4_tcp_syn([198, 18, 0, 2], [198, 18, 0, 1]);
+        let mut pkt = make_ipv4_tcp_syn([198, 19, 0, 2], [198, 19, 0, 1]);
         let before_csum = u16::from_be_bytes([pkt[10], pkt[11]]);
-        assert!(reflect_ipv4_packet_for(&mut pkt, [198, 18, 0, 2], [198, 18, 0, 1]));
-        assert_eq!(&pkt[12..16], &[198, 18, 0, 1]);
-        assert_eq!(&pkt[16..20], &[198, 18, 0, 2]);
+        assert!(reflect_ipv4_packet_for(&mut pkt, [198, 19, 0, 2], [198, 19, 0, 1]));
+        assert_eq!(&pkt[12..16], &[198, 19, 0, 1]);
+        assert_eq!(&pkt[16..20], &[198, 19, 0, 2]);
         assert_eq!(ipv4_checksum(&pkt[0..20]), before_csum);
+    }
+
+    #[test]
+    fn clash_mi_yaml_generation_and_subnets() {
+        let standard = render_clash_mi_loopback_yaml("10.7.0.1");
+        assert!(standard.starts_with("mode: rule\n"));
+        assert!(!standard.contains('\t'));
+        assert!(!standard.contains('"'));
+        assert!(standard.contains("    - 10.7.0.2/30\n"));
+        assert!(standard.contains("    - 10.7.0.1/32\n"));
+        assert!(standard.contains("    - 10.7.0.1\n"));
+        assert!(standard.contains("proxies:\n  - name: Local-Stub\n"));
+        assert!(standard.contains("  - IP-CIDR,10.7.0.1/32,DIRECT,no-resolve\n"));
+        assert!(standard.contains("  - MATCH,DIRECT\n"));
+
+        let safe = render_clash_mi_loopback_yaml("198.19.0.1");
+        assert!(safe.contains("    - 198.19.0.2/30\n"));
+        assert!(safe.contains("    - 198.19.0.1/32\n"));
+        assert!(safe.contains("    - 198.19.0.1\n"));
+        assert!(safe.contains("  - IP-CIDR,198.19.0.1/32,DIRECT,no-resolve\n"));
+
+        let fallback = render_clash_mi_loopback_yaml("invalid");
+        assert!(fallback.contains("    - 10.7.0.2/30\n"));
+        assert!(fallback.contains("    - 10.7.0.1/32\n"));
     }
 
     #[test]

@@ -2,11 +2,11 @@
 
 PinLock lets you set your iPhone's system-wide GPS location to any point on Earth—**without keeping your iPhone plugged into a PC**—until you tap **Reset**.
 
-- **100% Free & Open Source:** Uses a free Apple ID + the free **WireGuard** App Store app + automated GitHub Actions builds (you can inspect every line of code).
-- **Works Untethered (No PC Needed After Setup):** Runs an on-device WireGuard loopback tunnel (`127.0.0.1:51820` ↔ `10.7.0.1` or `198.18.0.1`) so you can unplug USB, lock your screen, and stay pinned wirelessly — standard Wi-Fi is required to turn WireGuard ON and connect (SOS/no-service and cellular-only cannot start a new connection).
+- **100% Free & Open Source:** Uses a free Apple ID + the free **[Clash Mi](https://apps.apple.com/app/clash-mi/id6744321968)** App Store app (with **[WireGuard](https://apps.apple.com/app/wireguard/id1441195209)** selectable as a fallback) + automated GitHub Actions builds (you can inspect every line of code).
+- **Works Untethered & Offline (With Clash Mi):** Uses Clash Mi's native Layer-3 loopback TUN (`10.7.0.1` or `198.19.0.1`) so your iPhone stays pinned wirelessly **with zero web traffic proxied**, activates **offline (SOS / Airplane Mode / subways)** once Apple's Developer Image is mounted after a boot, and works on **cellular data**.
 - **1-Click Setup (Windows & macOS):** Double-click **`PinLock-Setup.exe`** on Windows or **`PinLock-Setup.app`** inside **`PinLock-Setup-macOS.dmg`** on Mac (Apple Silicon & Intel) over USB — it pairs and pushes the pairing file directly inside PinLock with no emailing or digging through folders.
 
-**Quick Jump:** [Privacy & Safety](#privacy--safety-read-before-starting) · [What You Need](#what-you-need-before-starting) · [First-Time Setup](#step-by-step-first-time-setup-5-minutes) · [Everyday Usage](#everyday-usage-completely-wireless) · [Network & Wi-Fi Requirements](#network-requirements-wi-fi-cellular-school-wi-fi--sos) · [Disclaimers](#important-disclaimers--common-misconceptions) · [Turn Off PinLock](#how-to-turn-off-pinlock-completely) · [Uninstall Guide](#complete-uninstallation-guide) · [7-Day Refresh](#weekly-7-day-refresh-free-apple-ids-only--10-seconds-nothing-to-re-configure) · [Troubleshooting](#troubleshooting--error-fixes) · [Diagnostic Logs](#how-to-grab-diagnostic-logs-if-something-unexpected-happens)
+**Quick Jump:** [Privacy & Safety](#privacy--safety-read-before-starting) · [What You Need](#what-you-need-before-starting) · [First-Time Setup](#step-by-step-first-time-setup-5-minutes) · [Everyday Usage](#everyday-usage-completely-wireless) · [Offline & Network Guide](#how-offline-mode-works-clash-mi-vs-wireguard) · [Disclaimers](#important-disclaimers--common-misconceptions) · [Turn Off PinLock](#how-to-turn-off-pinlock-completely) · [Uninstall Guide](#complete-uninstallation-guide) · [7-Day Refresh](#weekly-7-day-refresh-free-apple-ids-only--10-seconds-nothing-to-re-configure) · [Troubleshooting](#troubleshooting--error-fixes) · [Diagnostic Logs](#how-to-grab-diagnostic-logs-if-something-unexpected-happens)
 
 ---
 
@@ -14,7 +14,7 @@ PinLock lets you set your iPhone's system-wide GPS location to any point on Eart
 
 - **Apple ID for sideloading (Main or Burner — your choice):** Using your **main Apple ID** is perfectly fine, and a burner Apple ID is **not required**. Creating a separate free Apple ID is purely optional if you prefer not to sign into sideloading tools with your primary iCloud account. *(Either way, do **not** log out of your main Apple ID in iPhone Settings—you only sign in inside your sideloading tool on PC.)*
 - **Your pairing file stays on your computer and iPhone:** PinLock Setup (`PinLock-Setup.exe` / `PinLock-Setup-macOS.dmg`) creates a unique `PinLock.rppairing` file cryptographically tied to your iPhone and copies it into PinLock over USB. **Never share or upload your `.rppairing` file anywhere.**
-- **No external VPN servers:** PinLock's WireGuard config routes **only** `10.7.0.1/32` back to `127.0.0.1` inside your own phone. Zero internet traffic leaves your device through WireGuard.
+- **No external VPN servers:** PinLock's **Clash Mi** YAML sets `dns.enable: false`, `route-address: [10.7.0.1/32]`, and `MATCH,DIRECT` — only the single loopback IP enters Clash Mi's tunnel, and zero internet traffic leaves your device through any remote server. *(If you choose **WireGuard** instead, it likewise loops only `10.7.0.1/32` to `127.0.0.1` inside your phone.)*
 
 ---
 
@@ -25,7 +25,7 @@ PinLock lets you set your iPhone's system-wide GPS location to any point on Eart
 3. **USB data cable** connecting your iPhone to your computer (charging-only cables won't work).
 4. **An Apple ID** (your **main Apple ID works perfectly fine** — a burner Apple ID is optional; 2FA enabled on a phone number/device so Apple allows free developer signing).
 5. **Free software:**
-   - **On iPhone:** Install **[WireGuard](https://apps.apple.com/app/wireguard/id1441195209)** from the App Store (recommended free option; external loopback VPNs are also supported in **Settings → Advanced & Diagnostics**).
+   - **On iPhone:** Install **[Clash Mi](https://apps.apple.com/app/clash-mi/id6744321968)** from the App Store *(recommended free & open-source [`KaringX/clashmi`](https://github.com/KaringX/clashmi) loopback TUN app — activates even offline in SOS/Airplane Mode and works on cellular)*. **[WireGuard](https://apps.apple.com/app/wireguard/id1441195209)** is also supported and selectable inside PinLock as a fallback, though WireGuard refuses to activate without internet and often fails on cellular data.
    - **On Windows PC only (if Apple USB drivers aren't already installed):** Install **[Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K)** (or iTunes) from the Microsoft Store so Windows can talk to your iPhone over USB *(skip on macOS, or on Windows if you already have Apple Devices or iTunes working)*.
    - **On PC or Mac (optional sideloader choice):** Download **[iLoader](https://github.com/nab138/iloader/releases)** (recommended free, simple tool to install `PinLock.ipa`, though **not required** — any iOS IPA sideloader such as Sideloadly, AltStore, SideStore, or Xcode works too).
 
@@ -35,7 +35,7 @@ PinLock lets you set your iPhone's system-wide GPS location to any point on Eart
 
 ### Step 1: Prepare Your iPhone
 
-1. Install **[WireGuard](https://apps.apple.com/app/wireguard/id1441195209)** from the App Store on your iPhone *(recommended; if you already use another local loopback VPN app on iOS, you can configure its IP in **PinLock → Settings → Advanced & Diagnostics** instead)*.
+1. Install **[Clash Mi](https://apps.apple.com/app/clash-mi/id6744321968)** from the App Store on your iPhone *(recommended; if you prefer **[WireGuard](https://apps.apple.com/app/wireguard/id1441195209)** or another loopback VPN, you can select it inside PinLock Step 2 or **Settings → Loopback VPN App**)*.
 2. Turn on **Developer Mode** on your iPhone:
    - Open **Settings → Privacy & Security → Developer Mode** → toggle **ON**.
    - Tap **Restart**. After the iPhone boots back up, unlock it and tap **Turn On** on the popup (enter your passcode).
@@ -100,26 +100,29 @@ Wait until you see **`ALL DONE!`** before pressing **Enter** and unplugging the 
 
 ---
 
-### Step 5: Finish Inside PinLock & WireGuard (~1 Minute, No PC Needed)
+### Step 5: Finish Inside PinLock & Clash Mi (~1 Minute, No PC Needed)
 
 1. **Open PinLock** on your iPhone:
    - If the Quick Setup screen appears, **Step 1 (Add Pairing File)** should already show a green **Paired ✓** badge!
-2. **Send the WireGuard config:**
-   - Tap **Send Config to WireGuard** (or **Copy Config Instead**).
-   - Pick **WireGuard** in the share sheet. WireGuard will open and create a tunnel named **`PinLock`**.
-   - Flip the **`PinLock`** switch in WireGuard to **ON** (tap **Allow** if iOS asks permission to add VPN configurations, then enter your passcode).
+2. **Send the Clash Mi profile (Recommended — or pick WireGuard):**
+   - **With Clash Mi (Recommended):**
+     1. In **Step 2**, keep **Clash Mi** selected and tap **Send Config to Clash Mi** (or **Copy YAML Instead**).
+     2. Pick **Clash Mi** in the Share Sheet (or save `PinLock-ClashMi.yaml` to Files and import via **Clash Mi → Profiles → `+` → Import**).
+     3. When asked how to apply overrides/overwrite, pick **No Overwrite** (or disable profile overwrite in Clash Mi settings) so Clash Mi keeps the `tun.loopback-address` rules intact.
+     4. Select the **`PinLock`** profile and flip the main switch in **Clash Mi** to **ON** (tap **Allow** if iOS asks permission to add VPN configurations, then enter your passcode).
+   - **Optional WireGuard fallback:** Switch the Step 2 selector to **WireGuard**, tap **Send Config to WireGuard**, import `PinLock` into WireGuard, and flip it **ON** *(note: WireGuard requires active Wi-Fi to turn ON and often fails on cellular).*
 3. **Grant permissions so background lock works reliably:**
    - Return to **PinLock** and tap **Allow Location Access** (Step 3 of Setup). First pick **Allow While Using App** *(this already works while PinLock stays open on screen)*; for background locking after you lock your screen or switch apps, **Always** is strongly recommended (**Open Settings → Set to Always** in **Settings → Apps → PinLock → Location → Always**).
    - If iOS asks *"PinLock would like to find and connect to devices on your local network"*, tap **Allow**.
-4. **(Optional) Pre-cache Developer Disk Image (~70 MB):**
-   - In **PinLock → Settings (gear icon) → Developer Disk Image Cache**, tap **Download Developer Image (~70 MB)** while on Wi-Fi.
-   - *(This caches Apple's ~70 MB image from GitHub so PinLock doesn't re-download it later. It does **not** let you connect during SOS, Airplane Mode, or cellular-only — standard Wi-Fi is still needed to activate WireGuard, connect Remote Pairing, and verify with Apple once after a reboot.)*
+4. **(Optional — Recommended Before Going Offline) Pre-cache Developer Disk Image (~70 MB):**
+   - In **PinLock → Settings (gear icon) → Developer Disk Image Cache**, tap **Download Developer Image (~70 MB)** while on Wi-Fi or cellular.
+   - *(Once mounted once after an iPhone reboot — which needs brief internet once to verify with Apple — having this ~70 MB image cached lets **Clash Mi** start and lock locations completely offline in SOS, Airplane Mode, or subways!)*
 
 ---
 
 ## Everyday Usage (Completely Wireless!)
 
-1. Make sure **PinLock** is switched **ON** inside the **WireGuard** app.
+1. Make sure **PinLock** is switched **ON** inside **Clash Mi** (or **WireGuard** if you chose the fallback).
 2. Open **PinLock**—the map opens centered near your current location. You can:
    - **Tap once** anywhere on the map to place a pin *(quick double-tap or one-finger drag-zoom safely zooms the map without accidentally dropping a pin)*.
    - **Search** at the top with live autocomplete suggestions.
@@ -129,17 +132,19 @@ Wait until you see **`ALL DONE!`** before pressing **Enter** and unplugging the 
 4. Wait 1–3 seconds for the green **Location Locked** pill + toast notification.
 5. Verify in **Apple Maps** or **Google Maps**, then **unplug USB (if connected), switch apps, or lock your screen**—your location stays pinned until you tap **Reset**!
 
-### Network Requirements (Wi-Fi, Cellular, School Wi-Fi & SOS)
-- **Standard Wi-Fi (Required to Connect):** Official WireGuard on iOS and Apple's `remotepairingd` service (`10.7.0.1:49152`) require an active **standard Wi-Fi** connection to switch WireGuard ON and establish or restore the location session.
-- **SOS / No Service / Airplane Mode:** WireGuard's App Store client refuses to switch from **OFF → ON** when iOS reports no internet (`"Please ensure that you are connected to the Internet"`). To hold a pin through a dead zone, lock while still on Wi-Fi first and keep WireGuard ON — note that if iOS pauses the tunnel while signal is lost, PinLock cannot re-handshake until standard Wi-Fi returns.
-- **Cellular Data Only (No Wi-Fi):** Apple restricts iOS 26/27 `remotepairingd` to local Wi-Fi/USB rather than cellular data, so starting a lock on cellular alone typically times out reaching `10.7.0.1:49152`. **Workaround:** connect to a standard Wi-Fi network or another device's **Personal Hotspot** while locking.
-- **School / Corporate Wi-Fi:** Restricted networks often use `10.x.x.x` subnets (colliding with `10.7.0.1`) or block local/Apple traffic. If school Wi-Fi fails, open **PinLock → Settings → Advanced & Diagnostics**, switch **Tunnel Subnet** to **School / Enterprise Safe (`198.18.0.1`)**, delete the old tunnel in WireGuard, re-send the config via **Settings → Send Config to WireGuard**, and retry — or switch to another Wi-Fi / Personal Hotspot.
-- **Note on map search:** Searching places by street name requires internet, while **Saved Places (`★`)**, **Coordinates (`#`)**, and tapping the map do not.
+### How Offline Mode Works (Clash Mi vs. WireGuard)
+- **Why Clash Mi is recommended:** Unlike the official WireGuard iOS app, **Clash Mi** uses a native Mihomo TUN (`loopback-address`) that reflects `10.7.0.1` directly inside Clash Mi's VPN extension — **without** running a UDP Noise server inside PinLock (`127.0.0.1:51820`) and **without** blocking activation when there is no internet.
+- **How offline mode actually works in Clash Mi:**
+  - **Same iPhone boot session (already mounted):** As long as you have locked once since turning on/restarting your iPhone (or mounted the Developer Disk Image on Wi-Fi/cellular), you can turn **Clash Mi ON**, lock new pins, move pins, and tap **Reset** completely offline — in **SOS / no service**, **Airplane Mode**, **subways**, **cellular data**, and standard Wi-Fi!
+  - **One-time check after a full iPhone reboot:** If you **restart/reboot** your iPhone, Apple requires brief internet once (Wi-Fi or cellular) to verify the Developer Disk Image ticket with Apple TSS (`gs.apple.com`) before iOS allows simulated locations on that boot. Pre-caching the ~70 MB Developer Image in Settings avoids re-downloading 70 MB from GitHub during that step.
+  - **Map search offline:** Searching places by street name requires internet, while **Saved Places (`★`)**, **Coordinates (`#`)**, and tapping the map work without signal.
+- **If you choose WireGuard instead:** Official **WireGuard** refuses to activate from **OFF → ON** during SOS / Airplane Mode (`"Please ensure that you are connected to the Internet"`) and often drops/times out on **cellular data** or restricted Wi-Fi. Switch to **Clash Mi** in PinLock Setup or Settings for offline & cellular reliability.
+- **School / Corporate Wi-Fi (`198.19.0.1`):** Restricted networks sometimes collide with `10.x.x.x` addresses. Open **PinLock → Settings → Advanced & Diagnostics**, switch **Tunnel Subnet** to **School / Enterprise Safe (`198.19.0.1`)**, then re-export `PinLock-ClashMi.yaml` to Clash Mi with **No Overwrite** (or delete the old WireGuard tunnel and re-send `PinLock.conf`). *(PinLock uses `198.19.0.1` instead of `198.18.0.1` to stay clear of Clash Mi's default `198.18.0.1/16` Fake-IP range.)*
 - **What WILL reset your location:**
   1. Tapping **Reset** in PinLock
   2. Swiping **PinLock** closed in the iOS App Switcher (keep it open in background!)
-  3. Turning **WireGuard** off (or turning on a different VPN)
-  4. Restarting/rebooting your iPhone *(after a reboot, you need standard Wi-Fi once so iOS can verify Developer Mode and mount the Developer Disk Image with Apple)*
+  3. Turning **Clash Mi** (or **WireGuard**) off, or turning on a different VPN
+  4. Restarting/rebooting your iPhone *(reopen PinLock after rebooting and lock once while online so iOS remounts the Developer Disk Image)*
 
 ---
 
@@ -149,20 +154,20 @@ To make sure PinLock is 100% turned off (not just unlocked) and using zero batte
 
 1. **Open PinLock and tap `Reset`** — wait until the top status pill says **Real GPS** so iOS cleanly restores your real location before shutting down the tunnel.
 2. **Close PinLock from the App Switcher** — swipe up from the bottom of your screen to open the App Switcher and swipe **PinLock** up to close it (stops background keep-alive).
-3. **Turn off WireGuard** — open the **WireGuard** app and flip the **PinLock** switch **OFF**.
+3. **Turn off Clash Mi (or WireGuard)** — open **Clash Mi** (or **WireGuard**) and flip the switch **OFF**.
 
-> **Tip after Reset (anywhere in the world):** PinLock performs a clean GPS reset without injecting old cached coordinates, so iOS returns directly to your real sensors regardless of how far away you pinned. If you are deep indoors and Apple Maps or Find My shows a wide gray circle or waits for a `≤100 m` Wi-Fi/GPS fix, make sure **Wi-Fi** is enabled, tap **Refresh** on the recovery banner, step near a window, or toggle **Airplane Mode ON for 5 seconds then OFF**. You can also turn WireGuard back **ON** and tap **PinLock → Settings (gear icon) → Force Reset GPS to Real Location**.
+> **Tip after Reset (anywhere in the world):** PinLock performs a clean GPS reset without injecting old cached coordinates, so iOS returns directly to your real sensors regardless of how far away you pinned. If you are deep indoors and Apple Maps or Find My shows a wide gray circle or waits for a `≤100 m` Wi-Fi/GPS fix, make sure **Wi-Fi** is enabled, tap **Refresh** on the recovery banner, step near a window, or toggle **Airplane Mode ON for 5 seconds then OFF**. You can also turn Clash Mi (or WireGuard) back **ON** and tap **PinLock → Settings (gear icon) → Force Reset GPS to Real Location**.
 
 ---
 
 ## Important Disclaimers & Common Misconceptions
 
-- **Keep PinLock & WireGuard alive:** Your pinned location immediately drops back to real GPS if you swipe **PinLock** closed in the App Switcher, switch **PinLock OFF** in WireGuard, restart your iPhone, or let a free 7-day Apple ID signing certificate expire. Set Location permission to **Always** if you want locks to hold while your screen is locked or while using other apps.
-- **Standard Wi-Fi required to connect (SOS, cellular & school Wi-Fi limits):** Official WireGuard refuses to activate from OFF during SOS/no-service, and Apple's iOS 26/27 Remote Pairing service is built for local Wi-Fi rather than cellular data alone. School/corporate Wi-Fi may block local routing or collide with `10.x.x.x` (try **Tunnel Subnet → `198.18.0.1`** in **Advanced & Diagnostics** and re-send the WireGuard config, or use another Wi-Fi / Personal Hotspot).
+- **Keep PinLock & Clash Mi / WireGuard alive:** Your pinned location immediately drops back to real GPS if you swipe **PinLock** closed in the App Switcher, switch **Clash Mi** (or **WireGuard**) **OFF**, restart your iPhone, or let a free 7-day Apple ID signing certificate expire. Set Location permission to **Always** if you want locks to hold while your screen is locked or while using other apps.
+- **Clash Mi (offline) vs. WireGuard (Wi-Fi) & after-reboot check:** **Clash Mi** activates offline in SOS/Airplane Mode and works on cellular once you choose **No Overwrite** on import; however, after a full iPhone restart/reboot, brief internet is still needed once so Apple can sign the Developer Disk Image mount for that boot. Official **WireGuard** cannot turn ON without internet and often fails on cellular data.
 - **No instant "jump" protection:** PinLock does not simulate travel routes or movement speed. If you lock a pin across cities or countries and then tap **Reset** (or move the pin far away), your GPS jumps thousands of miles in 1 second — which can look unnatural to apps that track travel history.
-- **GPS only — not an IP or streaming VPN:** PinLock's WireGuard config routes only `10.7.0.1/32` to `127.0.0.1` inside your own phone. All normal internet traffic still uses your real IP address, so region-locked streaming apps (like **Netflix**) will **not** switch countries. Also, iOS allows only one VPN at a time, so turning on a traditional VPN disconnects PinLock.
+- **GPS only — not an IP or streaming VPN:** PinLock's Clash Mi YAML (`route-address: 10.7.0.1/32` / `198.19.0.1/32`, `MATCH,DIRECT`) and WireGuard config handle only local Apple pairing traffic inside your own phone. All normal internet traffic still uses your real IP address, so region-locked streaming apps (like **Netflix**) will **not** switch countries. Also, iOS allows only one VPN at a time, so turning on a traditional VPN disconnects PinLock.
 - **Stationary pin (motion sensors unchanged):** PinLock overrides system-wide `CoreLocation` GPS coordinates for all apps (including Find My and location-sharing apps like Life360), but hardware motion/pedometer sensors (`CoreMotion`), battery/charging status, and nearby Wi-Fi network names are not spoofed.
-- **Wait for `Real GPS` on Reset:** Always wait until the top status pill says **Real GPS** before turning WireGuard off or closing PinLock. Indoors without satellite reception, iOS can briefly drop to coarse cell accuracy (`>100 m`, causing Find My to wait for a `≤100 m` Wi-Fi/GPS fix) — enable Wi-Fi, tap **Refresh**, move near a window, or toggle Airplane Mode for 5 seconds.
+- **Wait for `Real GPS` on Reset:** Always wait until the top status pill says **Real GPS** before turning Clash Mi/WireGuard off or closing PinLock. Indoors without satellite reception, iOS can briefly drop to coarse cell accuracy (`>100 m`, causing Find My to wait for a `≤100 m` Wi-Fi/GPS fix) — enable Wi-Fi, tap **Refresh**, move near a window, or toggle Airplane Mode for 5 seconds.
 - **Parental locks & MDM restrictions:** iOS **Screen Time** (Content & Privacy Restrictions, Downtime, or App Limits) and supervised/MDM profiles that block app installs, Developer Mode, VPN configurations, or Location Services changes will prevent PinLock from installing or staying active.
 
 ---
@@ -171,11 +176,13 @@ To make sure PinLock is 100% turned off (not just unlocked) and using zero batte
 
 ### On Your iPhone
 
-1. **Reset your location first:** While **WireGuard → PinLock** is still **ON**, open **PinLock** and tap **Reset** (or **Settings → Force Reset GPS to Real Location**), and wait for **Real GPS**.
-2. **Remove the WireGuard tunnel:** Open the **WireGuard** app, swipe left on **PinLock**, and tap **Delete**. *(Optionally delete the WireGuard app from your Home Screen if you do not use it for anything else.)*
+1. **Reset your location first:** While **Clash Mi** (or **WireGuard**) is still **ON**, open **PinLock** and tap **Reset** (or **Settings → Force Reset GPS to Real Location**), and wait for **Real GPS**.
+2. **Remove the VPN profile & app:**
+   - **Clash Mi:** Open **Clash Mi**, delete the **PinLock** profile (and optionally delete the Clash Mi app if you don't use it for anything else).
+   - **WireGuard (if used):** Open **WireGuard**, swipe left on **PinLock**, and tap **Delete** (and optionally delete WireGuard).
 3. **Delete the PinLock app:** Long-press **PinLock** on your Home Screen → **Remove App → Delete App**. *(This also erases the internal pairing file, saved places, and cached Developer Disk Image inside PinLock.)*
 4. **Remove the developer profile:** Open iPhone **Settings → General → VPN & Device Management**, tap the Apple ID email you used to sign PinLock under *Developer App*, and tap **Remove** / **Delete Apps** if still shown.
-5. *(Optional)* Delete any backup `PinLock.rppairing` or `PinLock.conf` files you saved inside the iPhone **Files** app.
+5. *(Optional)* Delete any backup `PinLock.rppairing`, `PinLock-ClashMi.yaml`, or `PinLock.conf` files you saved inside the iPhone **Files** app.
 6. *(Optional)* Turn off **Developer Mode** in **Settings → Privacy & Security → Developer Mode** → toggle **OFF** and restart your iPhone.
 
 ### On Your Computer (Windows & macOS)
@@ -195,7 +202,7 @@ Apps signed with a **free** Apple ID expire after **7 days** (paid Apple Develop
 
 1. Plug your iPhone into your PC via USB (once a week, *before* or *after* the 7 days are up).
 2. Open your sideloader (e.g., **iLoader → Import IPA → `PinLock.ipa`**) using the same Apple ID.
-3. Done! **Do not uninstall PinLock first**—re-installing over the top keeps your pairing file, WireGuard tunnel, cached Developer Disk Image, and saved places intact.
+3. Done! **Do not uninstall PinLock first**—re-installing over the top keeps your pairing file, Clash Mi / WireGuard profile, cached Developer Disk Image, and saved places intact.
 
 > *(If you ever see `"No longer available"` or immediate crash on launch after 7 days, just run Step 2 above—do NOT delete PinLock or your saved places/pairing will be erased.)*
 
@@ -223,15 +230,17 @@ Apps signed with a **free** Apple ID expire after **7 days** (paid Apple Develop
 
 | What You See | Cause | Exact Fix |
 | :--- | :--- | :--- |
-| **WireGuard says `Activation failure: Please ensure that you are connected to the Internet`** | Your iPhone is in SOS / Airplane Mode / no service (or behind a captive portal without internet). Official WireGuard refuses to switch ON from OFF with no internet. | Connect to standard Wi-Fi (or another phone's Personal Hotspot), switch **PinLock ON** in WireGuard, and lock in PinLock **before** entering a dead zone. |
-| **`Ensure WireGuard is ON and connected to standard Wi-Fi`** / `Timed out connecting to 10.7.0.1` | WireGuard is OFF, you are on **cellular-only** (where iOS restricts `remotepairingd`), on **school/corporate Wi-Fi** (blocking local routing or conflicting on `10.x.x.x`), another VPN is active, or an older WireGuard tunnel (`10.7.0.2/24`) is loaded. | 1. Connect to standard Wi-Fi (or another device's Personal Hotspot — cellular-only cannot establish `remotepairingd`).<br>2. Open **WireGuard** → switch **PinLock** **ON**.<br>3. If on school/corporate Wi-Fi, open **PinLock → Settings → Advanced & Diagnostics**, set **Tunnel Subnet** to **School / Enterprise Safe (`198.18.0.1`)**, delete the old WireGuard tunnel, and re-send the config in **Settings → Send Config to WireGuard**.<br>4. If upgrading from an older version, **delete the old PinLock tunnel** in WireGuard and re-send from Settings. |
-| **`Cannot connect` or hangs while connecting on first launch** | iOS **Local Network** permission was denied or never accepted for PinLock. | Open iPhone **Settings → Apps → PinLock** (or Privacy & Security → Local Network) → switch **Local Network** **ON**. Also toggle WireGuard OFF and back ON. |
-| **`Lockdown TLS start_session failed: BrokenPipe (code 32)`** / yellow *"Legacy Lockdown File"* badge | On iOS 26.4 / 27+, Apple blocks legacy `.mobiledevicepairing` files over VPN tunnels. | Do **not** import an old `.mobiledevicepairing` file. Run **`PinLock-Setup.exe`** over USB to generate and push an iOS 27 **`.rppairing`** file instead. |
-| **`Couldn't download Developer Disk Image` / `Personalized DDI` error after rebooting phone** | After a full iPhone restart, iOS needs internet once to ask Apple for a personalized ticket for the Developer Disk Image. | Connect your iPhone to standard Wi-Fi (not SOS/Airplane Mode or a blocked school firewall), open **PinLock → Settings → Download Developer Image (~70 MB)**, then lock once. |
-| **Status pill shows `Reconnecting…`** | Network changed or iOS paused the local tunnel briefly. | Wait 1–3 seconds if on standard Wi-Fi. If you moved onto cellular-only, SOS, or school Wi-Fi and it keeps failing, check that WireGuard is ON and reconnect to standard Wi-Fi. |
-| **GPS resets to real location when screen locks or after 1–2 minutes** | Background Location wasn't set to **Always**, WireGuard was turned off, or PinLock was swiped closed. | 1. iPhone **Settings → Apps → PinLock → Location →** choose **Always** (and leave Precise Location ON).<br>2. Do **not** swipe PinLock away in the App Switcher.<br>3. Make sure **Low Power Mode** isn't killing WireGuard, or reopen PinLock once. |
-| **Apple / Google Maps shows real GPS right after PinLock says `Location Locked`** | Another app cached real GPS just before locking, OR old WireGuard tunnel is conflicting. | Force-quit Apple Maps / Google Maps and reopen it, **or** tap **Reset** and **Lock Location Here** again. Check **Settings → Advanced & Diagnostics → Diagnostic Logs** if it persists. |
-| **Location stays blank, gray, or frozen indoors after tapping Reset** | When simulation clears indoors, `locationd` rebuilds Wi-Fi positioning and can temporarily fall back to coarse cell accuracy (`>100 m`, which Find My pauses on until a `≤100 m` fix arrives), or PinLock was closed before Reset finished. | 1. Ensure **Wi-Fi** is ON and tap **Refresh** if PinLock shows the indoor recovery banner.<br>2. If Find My/Maps still waits indoors, toggle **Airplane Mode ON for 5 seconds then OFF** or step near a window.<br>3. If PinLock was closed early, turn **WireGuard → PinLock** ON and tap **PinLock → Settings (gear icon) → Force Reset GPS to Real Location**, waiting for **Real GPS** before turning WireGuard OFF. |
+| **Clash Mi says `Invalid Clash Yaml file: proxies and proxy-providers not found`** | Clash Mi requires a non-empty `proxies:` section, or an old hand-pasted YAML omitted `Local-Stub`. | Export `PinLock-ClashMi.yaml` straight from **PinLock → Setup / Settings → Send Config to Clash Mi** (which includes the `Local-Stub` entry automatically). |
+| **Clash Mi says `LibclashStart failed: ... mapping values are not allowed in this context`** | Copy-pasting into Notes/Files added leading spaces, tabs, smart quotes, or Clash Mi's Overwrite merged a template into the YAML. | 1. Open Clash Mi profile settings and set Overwrite to **No Overwrite**.<br>2. Use **Send Config to Clash Mi** (Share Sheet) instead of copy-pasting via Notes so indentation and spaces stay exact. |
+| **WireGuard says `Activation failure: Please ensure that you are connected to the Internet`** | Your iPhone is in SOS / Airplane Mode / no service. Official WireGuard refuses to switch ON from OFF with no internet. | Switch to **Clash Mi** in **PinLock → Settings → Loopback VPN App** *(recommended — Clash Mi works offline after boot mount)*, or connect WireGuard to standard Wi-Fi first. |
+| **`Open Clash Mi...` / `Ensure WireGuard is ON...` / `Timed out connecting to 10.7.0.1`** | The Clash Mi / WireGuard tunnel is OFF, Clash Mi wasn't set to **No Overwrite**, another VPN is active, or school/corporate Wi-Fi collides with `10.x.x.x`. *(WireGuard also often times out on cellular-only.)* | 1. Open **Clash Mi** (recommended) and confirm the `PinLock` profile is selected (with **No Overwrite**) and switched **ON**.<br>2. Make sure **Local Network** permission is ON for PinLock.<br>3. On restricted school/corporate Wi-Fi, open **PinLock → Settings → Advanced & Diagnostics**, switch **Tunnel Subnet** to **School / Enterprise Safe (`198.19.0.1`)**, and re-send the config to Clash Mi (or delete and re-send WireGuard's tunnel).<br>4. If using WireGuard on cellular-only, switch to **Clash Mi** in **Settings → Loopback VPN App**. |
+| **`Cannot connect` or hangs while connecting on first launch** | iOS **Local Network** permission was denied or never accepted for PinLock. | Open iPhone **Settings → Apps → PinLock** (or Privacy & Security → Local Network) → switch **Local Network** **ON**. Also toggle Clash Mi / WireGuard OFF and back ON. |
+| **`Lockdown TLS start_session failed: BrokenPipe (code 32)`** / yellow *"Legacy Lockdown File"* badge | On iOS 26.4 / 27+, Apple blocks legacy `.mobiledevicepairing` files over VPN tunnels. | Do **not** import an old `.mobiledevicepairing` file. Run **`PinLock-Setup.exe`** / **`PinLock-Setup.app`** over USB to generate and push an iOS 27 **`.rppairing`** file instead. |
+| **`Couldn't download Developer Disk Image` / `Personalized DDI` error after rebooting phone** | After a full iPhone restart, iOS needs brief internet once to ask Apple for a personalized ticket for the Developer Disk Image before offline mode can resume. | Connect your iPhone to Wi-Fi or cellular once, tap **PinLock → Settings → Download Developer Image (~70 MB)** if not already cached, and lock once. Afterward Clash Mi works offline again until the next reboot! |
+| **Status pill shows `Reconnecting…`** | Network changed or iOS paused the local tunnel briefly. | Wait 1–3 seconds while Clash Mi (or WireGuard) reconnects. If it keeps failing, open Clash Mi / WireGuard and confirm the tunnel is still **ON**. |
+| **GPS resets to real location when screen locks or after 1–2 minutes** | Background Location wasn't set to **Always**, Clash Mi / WireGuard was turned off, or PinLock was swiped closed. | 1. iPhone **Settings → Apps → PinLock → Location →** choose **Always** (and leave Precise Location ON).<br>2. Do **not** swipe PinLock away in the App Switcher.<br>3. Check that **Low Power Mode** isn't killing background tasks, or reopen PinLock once. |
+| **Apple / Google Maps shows real GPS right after PinLock says `Location Locked`** | Another app cached real GPS just before locking, or old VPN tunnel is conflicting. | Force-quit Apple Maps / Google Maps and reopen it, **or** tap **Reset** and **Lock Location Here** again. Check **Settings → Advanced & Diagnostics → Diagnostic Logs** if it persists. |
+| **Location stays blank, gray, or frozen indoors after tapping Reset** | When simulation clears indoors, `locationd` rebuilds Wi-Fi positioning and can temporarily fall back to coarse cell accuracy (`>100 m`, which Find My pauses on until a `≤100 m` fix arrives), or PinLock was closed before Reset finished. | 1. Ensure **Wi-Fi** is ON and tap **Refresh** if PinLock shows the indoor recovery banner.<br>2. If Find My/Maps still waits indoors, toggle **Airplane Mode ON for 5 seconds then OFF** or step near a window.<br>3. If PinLock was closed early, turn **Clash Mi** (or **WireGuard**) back **ON** and tap **PinLock → Settings (gear icon) → Force Reset GPS to Real Location**, waiting for **Real GPS** before turning the tunnel OFF. |
 
 ---
 
@@ -242,7 +251,7 @@ Open **PinLock → Settings (gear icon) → Advanced & Diagnostics → Copy Diag
 
 ## Project Layout (For Developers)
 
-- [rust-core/](rust-core) — Static Rust library (`pinlock_core`) with WireGuard `boringtun` UDP packet reflector (`10.7.0.2 ↔ 10.7.0.1` / `198.18.0.2 ↔ 198.18.0.1`), Remote Pairing TLS-PSK CDTunnel + RSD client, DDI downloader/mounter, and automatic reconnect supervisor.
+- [rust-core/](rust-core) — Static Rust library (`pinlock_core`) with **Clash Mi** Mihomo loopback YAML generator + WireGuard `boringtun` UDP packet reflector (`10.7.0.2 ↔ 10.7.0.1` / `198.19.0.2 ↔ 198.19.0.1`), Remote Pairing TLS-PSK CDTunnel + RSD client, DDI downloader/mounter, and automatic reconnect supervisor.
 - [ios-app/](ios-app) — SwiftUI + MapKit iOS 17–27 app (`@Observable`, iOS 26 Liquid Glass with Material fallbacks, silent audio + background location keep-alive, `NWPathMonitor`, Bonjour discovery, onboarding & self-service settings).
 - [pinlock-cli/](pinlock-cli) — Cross-platform USB companion tool (**`PinLock-Setup.exe`** for Windows & Universal **`PinLock-Setup-macOS.dmg`** for Apple Silicon/Intel Macs): verifies Developer Mode, pairs via Remote Pairing over USB, auto-pushes `rp_pairing.plist` into PinLock via `HouseArrest`/`AFC`, and provides CLI location tests.
 - [.github/workflows/build-ipa.yml](.github/workflows/build-ipa.yml) — Automated cloud CI compiling `PinLock.ipa`, `PinLock-Setup.exe`, and `PinLock-Setup-macOS.dmg`, running unit tests, and publishing GitHub Releases on `v*` tags.

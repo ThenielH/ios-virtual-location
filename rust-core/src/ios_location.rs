@@ -47,7 +47,7 @@ impl Default for PersistedConfig {
     fn default() -> Self {
         Self {
             device_ip: "10.7.0.1".to_string(),
-            use_internal_wg: true,
+            use_internal_wg: false,
             rp_port: DEFAULT_RP_PORT,
         }
     }
@@ -255,6 +255,15 @@ impl PinLockEngine {
             .map(|s| (s.wg_port, s.config.device_ip.clone()))
             .unwrap_or_else(|_| (DEFAULT_WG_PORT, "10.7.0.1".to_string()));
         self.wg_keys.render_client_conf_for(port, &device_ip)
+    }
+
+    pub fn get_clash_mi_config(&self) -> String {
+        let device_ip = self
+            .shared
+            .lock()
+            .map(|s| s.config.device_ip.clone())
+            .unwrap_or_else(|_| "10.7.0.1".to_string());
+        crate::wg_loopback::render_clash_mi_loopback_yaml(&device_ip)
     }
 
     pub fn set_config(&self, device_ip: &str, use_internal_wg: bool) -> Result<(), String> {
@@ -501,7 +510,7 @@ async fn pair_remote_on_device(data_dir: PathBuf, cfg: PersistedConfig) -> Resul
     log_info(format!("Connecting to remotepairingd at {addr}..."));
     let stream = timeout(Duration::from_secs(6), TcpStream::connect(&addr))
         .await
-        .map_err(|_| format!("Timed out connecting to {addr} (ensure WireGuard is ON)"))?
+        .map_err(|_| format!("Timed out connecting to {addr} (ensure Clash Mi or WireGuard is ON)"))?
         .map_err(|e| format!("Cannot connect to {addr}: {e}"))?;
     let _ = stream.set_nodelay(true);
 
@@ -674,7 +683,7 @@ async fn perform_one_shot_reset(
             update_status(
                 &shared,
                 "idle",
-                "Stopped PinLock — if GPS looks stuck, turn WireGuard ON and tap Force Reset GPS in Settings",
+                "Stopped PinLock — if GPS looks stuck, turn Clash Mi (or WireGuard) ON and tap Force Reset GPS in Settings",
                 None,
                 None,
             );
@@ -684,7 +693,7 @@ async fn perform_one_shot_reset(
             update_status(
                 &shared,
                 "idle",
-                "Stopped PinLock — if GPS looks stuck, turn WireGuard ON and tap Force Reset GPS in Settings",
+                "Stopped PinLock — if GPS looks stuck, turn Clash Mi (or WireGuard) ON and tap Force Reset GPS in Settings",
                 None,
                 None,
             );
@@ -870,7 +879,11 @@ async fn supervisor_loop(
                             || err.contains("refused")
                             || err.contains(&cfg.device_ip)
                         {
-                            format!("{err} — ensure WireGuard is ON and connected to standard Wi-Fi")
+                            if cfg.use_internal_wg {
+                                format!("{err} — ensure WireGuard is ON and connected to standard Wi-Fi (or switch to Clash Mi)")
+                            } else {
+                                format!("{err} — ensure Clash Mi (or your loopback VPN) is ON")
+                            }
                         } else {
                             err
                         };
@@ -973,7 +986,7 @@ async fn open_remote_pairing_rsd(
     log_info(format!("Connecting to remotepairingd at {rp_addr}..."));
     let rp_stream = timeout(Duration::from_secs(6), TcpStream::connect(&rp_addr))
         .await
-        .map_err(|_| format!("Timed out connecting to {rp_addr} (check WireGuard + rp_port)"))?
+        .map_err(|_| format!("Timed out connecting to {rp_addr} (check Clash Mi / WireGuard + rp_port)"))?
         .map_err(|e| format!("Cannot connect to {rp_addr}: {e}"))?;
     let _ = rp_stream.set_nodelay(true);
 
@@ -1626,5 +1639,13 @@ mod tests {
         assert_eq!(parsed["ddi_status"], "ready");
         assert_eq!(parsed["ddi_message"], "Cached on device (~70 MB)");
         assert_eq!(parsed["reconnect_attempt"], 2);
+    }
+
+    #[test]
+    fn default_config_prefers_clash_mi_loopback() {
+        let cfg = PersistedConfig::default();
+        assert!(!cfg.use_internal_wg);
+        assert_eq!(cfg.device_ip, "10.7.0.1");
+        assert_eq!(cfg.rp_port, DEFAULT_RP_PORT);
     }
 }
