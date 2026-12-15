@@ -160,7 +160,7 @@ struct SearchBarView: View {
             Text(
                 store.isOnline
                     ? "Try a street address, neighborhood, or tap the map directly."
-                    : "Your locked pin still works offline! Pick a Saved Place, enter coordinates, or tap the map."
+                    : "Connect to Wi-Fi to search or start a lock. You can still pick a Saved Place, enter coordinates, or tap the map."
             )
             .font(.footnote)
             .foregroundStyle(.secondary)

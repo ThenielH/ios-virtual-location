@@ -34,7 +34,7 @@ struct BottomActionCard: View {
         case "connecting":
             return "Connecting…"
         case "mounting_ddi":
-            return "Preparing Offline Mode…"
+            return "Mounting Image…"
         case "reconnecting":
             return "Reconnecting…"
         case "resetting":
@@ -269,7 +269,7 @@ struct BottomActionCard: View {
             ProgressView()
                 .controlSize(.small)
                 .tint(.orange)
-            Text("Signal flickered — reconnecting automatically…")
+            Text("Tunnel interrupted — retrying connection…")
                 .font(.footnote)
                 .foregroundStyle(.primary)
             Spacer()
@@ -306,7 +306,7 @@ struct BottomActionCard: View {
                 Image(systemName: "bolt.shield.fill")
                     .font(.caption)
                     .foregroundStyle(.green)
-                Text("Keep PinLock open & WireGuard ON · Refresh free ID every 7 days")
+                Text("Keep PinLock open & WireGuard ON · Standard Wi-Fi needed to connect")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

@@ -105,7 +105,7 @@ struct EngineStatusPayload: Codable, Equatable, Sendable {
         ddi_status = try container.decodeIfPresent(String.self, forKey: .ddi_status)
             ?? (cached ? "ready" : "not_downloaded")
         ddi_message = try container.decodeIfPresent(String.self, forKey: .ddi_message)
-            ?? (cached ? "Ready for offline use" : "Not downloaded yet")
+            ?? (cached ? "Cached on device (~70 MB)" : "Not downloaded yet")
         reconnect_attempt = try container.decodeIfPresent(UInt32.self, forKey: .reconnect_attempt) ?? 0
     }
 

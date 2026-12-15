@@ -4,6 +4,7 @@ struct AdvancedSettingsView: View {
     @Environment(PinLockStore.self) private var store
 
     @State private var deviceIPInput = "10.7.0.1"
+    @State private var subnetPreset = "10.7.0.1"
     @State private var rpPortInput = "49152"
     @State private var useInternalWG = true
     @State private var copiedLogs = false
@@ -27,6 +28,7 @@ struct AdvancedSettingsView: View {
         .onAppear {
             didAppear = false
             deviceIPInput = store.status.device_ip
+            subnetPreset = store.status.device_ip == "198.18.0.1" ? "198.18.0.1" : "10.7.0.1"
             rpPortInput = String(store.status.rp_port)
             useInternalWG = store.status.use_internal_wg
             store.isViewingDiagnostics = true
@@ -39,6 +41,10 @@ struct AdvancedSettingsView: View {
         }
         .onChange(of: store.status.rp_port) { _, newPort in
             rpPortInput = String(newPort)
+        }
+        .onChange(of: store.status.device_ip) { _, newIP in
+            deviceIPInput = newIP
+            subnetPreset = newIP == "198.18.0.1" ? "198.18.0.1" : "10.7.0.1"
         }
     }
 
@@ -120,10 +126,32 @@ struct AdvancedSettingsView: View {
             }
             .onChange(of: useInternalWG) { _, newValue in
                 guard didAppear, newValue != store.status.use_internal_wg else { return }
-                store.setTunnelConfig(deviceIP: deviceIPInput, useInternalWG: newValue)
+                let targetIP: String
+                if newValue {
+                    targetIP = deviceIPInput == "198.18.0.1" ? "198.18.0.1" : "10.7.0.1"
+                    subnetPreset = targetIP
+                    deviceIPInput = targetIP
+                } else {
+                    targetIP = deviceIPInput
+                }
+                store.setTunnelConfig(deviceIP: targetIP, useInternalWG: newValue)
             }
 
             if useInternalWG {
+                Picker("Tunnel Subnet", selection: $subnetPreset) {
+                    Text("Standard (10.7.0.1)").tag("10.7.0.1")
+                    Text("School / Enterprise Safe (198.18.0.1)").tag("198.18.0.1")
+                }
+                .onChange(of: subnetPreset) { _, newPreset in
+                    guard didAppear, newPreset != store.status.device_ip else { return }
+                    deviceIPInput = newPreset
+                    store.setTunnelConfig(deviceIP: newPreset, useInternalWG: true)
+                }
+
+                Text("After changing subnet, delete the old PinLock tunnel in WireGuard, then tap Settings → Send Config to WireGuard.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 LabeledContent("Local Loopback Server") {
                     Text(store.status.wg_running ? "Listening (:\(store.status.wg_port))" : "Stopped")
                         .foregroundStyle(store.status.wg_running ? .green : .secondary)
@@ -155,6 +183,8 @@ struct AdvancedSettingsView: View {
             }
         } header: {
             Text("Tunnel Engine")
+        } footer: {
+            Text("Use 198.18.0.1 if school or corporate Wi-Fi already uses 10.x.x.x addresses or blocks 10.7.0.1.")
         }
     }
 

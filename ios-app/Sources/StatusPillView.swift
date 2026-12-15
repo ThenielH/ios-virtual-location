@@ -32,12 +32,12 @@ struct StatusPillView: View {
                             .lineLimit(1)
 
                         if store.isLocked && !store.isOnline {
-                            Text("OFFLINE")
+                            Text("NO SIGNAL")
                                 .font(.caption.bold())
-                                .foregroundStyle(.green)
+                                .foregroundStyle(.orange)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(.green.opacity(0.16), in: Capsule())
+                                .background(.orange.opacity(0.16), in: Capsule())
                         }
                     }
 

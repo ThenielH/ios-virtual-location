@@ -18,6 +18,14 @@ struct PinLockDisclaimer: Identifiable, Sendable {
             detailedDescription: "PinLock holds your virtual location through a live on-device WireGuard loopback session. Your pin immediately drops back to real GPS if you swipe PinLock away in the App Switcher, flip PinLock OFF in WireGuard (or turn on another VPN), restart your iPhone, or let a free Apple ID 7-day signing certificate expire. Set Location permission to Always if you want locks to hold while the screen is off or in other apps."
         ),
         PinLockDisclaimer(
+            id: "wifi_network_limits",
+            icon: "wifi.exclamationmark",
+            tint: .indigo,
+            title: "Wi-Fi Required (SOS, Cellular & School Wi-Fi)",
+            shortSummary: "Standard Wi-Fi is needed to turn WireGuard ON and connect. SOS/no-service, cellular-only, and some school/corporate Wi-Fi networks can block it.",
+            detailedDescription: "Official WireGuard on iOS refuses to activate from OFF during SOS / Airplane Mode (no internet), and Apple's iOS 26/27 Remote Pairing service is built for local Wi-Fi rather than cellular data. Restricted school or corporate Wi-Fi networks often use 10.x.x.x subnets or block local traffic — if school Wi-Fi fails, try switching Tunnel Subnet to 198.18.0.1 in Settings → Advanced & Diagnostics (and re-sending the WireGuard config), or use a standard Wi-Fi / Personal Hotspot. Pre-lock on Wi-Fi before entering dead zones and avoid toggling WireGuard off."
+        ),
+        PinLockDisclaimer(
             id: "no_jump_protection",
             icon: "airplane.departure",
             tint: .red,

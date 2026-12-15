@@ -103,7 +103,7 @@ final class PinLockStore {
         case "connecting":
             return "Connecting…"
         case "mounting_ddi":
-            return "Preparing Offline Mode…"
+            return "Mounting Developer Image…"
         case "reconnecting":
             return "Reconnecting…"
         case "pairing":
@@ -121,7 +121,7 @@ final class PinLockStore {
         switch status.state {
         case "locked":
             if !isOnline {
-                return "Pinned · Working offline"
+                return "Pinned · No signal (keep WireGuard ON)"
             }
             if let live = liveCoordinate {
                 return String(format: "Active · %.4f, %.4f", live.latitude, live.longitude)
@@ -132,7 +132,7 @@ final class PinLockStore {
         case "connecting":
             return "Connecting on-device loopback…"
         case "mounting_ddi":
-            return "One-time setup for this boot (~10s)…"
+            return "One-time setup after reboot (~10s)…"
         case "reconnecting":
             let suffix = status.reconnect_attempt > 1 ? " (try \(status.reconnect_attempt))" : ""
             return "Restoring pin automatically\(suffix)…"
@@ -155,14 +155,20 @@ final class PinLockStore {
 
     var friendlyErrorAdvice: String {
         let raw = status.message.lowercased()
-        if raw.contains("timed out") || raw.contains("refused") || raw.contains("10.7.0.1") || raw.contains("cannot connect") {
-            return "Open the WireGuard app and make sure PinLock is switched ON."
+        if raw.contains("timed out")
+            || raw.contains("refused")
+            || raw.contains("10.7.0.1")
+            || raw.contains("198.18.0.1")
+            || raw.contains(status.device_ip.lowercased())
+            || raw.contains("cannot connect")
+        {
+            return "Ensure WireGuard is ON and connected to standard Wi-Fi. Cellular-only, SOS, and some school/corporate Wi-Fi networks block the local tunnel (try 198.18.0.1 in Advanced Settings)."
         }
         if raw.contains("validate") || raw.contains("pair") || raw.contains("brokenpipe") {
             return "Pairing check failed — open Settings and re-import PinLock.rppairing."
         }
         if raw.contains("download") || raw.contains("ddi") {
-            return "Couldn't download offline support — check internet and retry."
+            return "Couldn't download Developer Disk Image — check Wi-Fi and retry."
         }
         if raw.contains("wireguard") {
             return "Local WireGuard listener could not start. Check Settings."
@@ -330,10 +336,10 @@ final class PinLockStore {
 
             if prevDdi == "downloading" && decoded.ddi_status == "ready" {
                 successHaptic += 1
-                showToast("Offline Mode Ready", subtitle: "Works offline in low-signal areas", icon: "checkmark.circle.fill", style: .success)
+                showToast("Developer Image Cached", subtitle: "No need to re-download 70 MB from GitHub", icon: "checkmark.circle.fill", style: .success)
             } else if prevDdi == "downloading" && decoded.ddi_status == "error" {
                 errorHaptic += 1
-                showToast("Offline Download Failed", subtitle: "Check Wi-Fi/cellular and try again", icon: "xmark.circle.fill", style: .error)
+                showToast("Developer Image Download Failed", subtitle: "Check Wi-Fi and try again", icon: "xmark.circle.fill", style: .error)
             }
         }
 
@@ -534,7 +540,7 @@ final class PinLockStore {
     func downloadDdi() {
         if status.has_cached_ddi {
             successHaptic += 1
-            showToast("Offline Mode Ready", subtitle: "Already downloaded and cached", icon: "checkmark.circle.fill", style: .success)
+            showToast("Developer Image Cached", subtitle: "Already cached on this iPhone", icon: "checkmark.circle.fill", style: .success)
             refreshNow()
             return
         }
@@ -545,7 +551,7 @@ final class PinLockStore {
         }
         selectionHaptic += 1
         _ = pinlock_download_ddi()
-        showToast("Downloading Offline Support…", subtitle: "About 70 MB — stay connected", icon: "icloud.and.arrow.down", style: .info)
+        showToast("Downloading Developer Image…", subtitle: "About 70 MB — stay on Wi-Fi", icon: "icloud.and.arrow.down", style: .info)
         refreshNow()
     }
 

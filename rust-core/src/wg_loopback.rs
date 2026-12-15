@@ -1,4 +1,5 @@
-use std::net::{IpAddr, SocketAddr};
+use std::future::pending;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 
 use base64::Engine as _;
@@ -8,9 +9,9 @@ use boringtun::x25519::{PublicKey, StaticSecret};
 use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use tokio::net::UdpSocket;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
-use tokio::time::{Duration, interval};
+use tokio::time::{Duration, Instant, interval};
 
 use crate::logger::log_info;
 
@@ -82,12 +83,35 @@ impl WgKeyBundle {
         decode_public(&self.server_public_b64)
     }
 
-    pub fn render_client_conf(&self, port: u16) -> String {
+    pub fn render_client_conf_for(&self, port: u16, device_ip: &str) -> String {
+        let (client, device) = derive_tunnel_pair(device_ip);
+        let client_ip = Ipv4Addr::from(client);
+        let device_v4 = Ipv4Addr::from(device);
         format!(
-            "[Interface]\nPrivateKey = {}\nAddress = 10.7.0.2/30\n\n[Peer]\nPublicKey = {}\nAllowedIPs = 10.7.0.1/32\nEndpoint = 127.0.0.1:{}\nPersistentKeepalive = 25\n",
-            self.client_private_b64, self.server_public_b64, port
+            "[Interface]\nPrivateKey = {}\nAddress = {client_ip}/30\nMTU = 1280\n\n[Peer]\nPublicKey = {}\nAllowedIPs = {device_v4}/32\nEndpoint = 127.0.0.1:{port}\nPersistentKeepalive = 25\n",
+            self.client_private_b64, self.server_public_b64
         )
     }
+
+    pub fn render_client_conf(&self, port: u16) -> String {
+        self.render_client_conf_for(port, "10.7.0.1")
+    }
+}
+
+/// Derives a `/30` client and device IPv4 pair from `device_ip`.
+/// Falls back to `10.7.0.2 <-> 10.7.0.1` if `device_ip` is not a valid IPv4 address.
+pub fn derive_tunnel_pair(device_ip: &str) -> ([u8; 4], [u8; 4]) {
+    let Ok(IpAddr::V4(v4)) = device_ip.trim().parse::<IpAddr>() else {
+        return (CLIENT_TUN_IP, DEVICE_TUN_IP);
+    };
+    let octets = v4.octets();
+    let client_last = match octets[3] {
+        1 => 2,
+        2 => 1,
+        n if n < 254 => n + 1,
+        n => n - 1,
+    };
+    ([octets[0], octets[1], octets[2], client_last], octets)
 }
 
 fn decode_secret(b64: &str) -> Result<StaticSecret, String> {
@@ -110,14 +134,14 @@ fn decode_public(b64: &str) -> Result<PublicKey, String> {
     Ok(PublicKey::from(arr))
 }
 
-/// Reflects an IPv4 packet between 10.7.0.2 (VPN client) and 10.7.0.1 (virtual peer)
+/// Reflects an IPv4 packet between `client_ip` (VPN client) and `device_ip` (virtual peer)
 /// back onto the same iOS device so the local WireGuard TUN loops packets directly
-/// to iOS's own lockdownd / CoreDeviceProxy daemon.
+/// to iOS's own lockdownd / CoreDeviceProxy / RemotePairing daemon.
 ///
 /// Swapping source and destination IPv4 addresses preserves both the IPv4 header
 /// checksum and TCP/UDP pseudo-header checksum because 16-bit 1's-complement
 /// addition is commutative.
-pub fn reflect_ipv4_packet(pkt: &mut [u8]) -> bool {
+pub fn reflect_ipv4_packet_for(pkt: &mut [u8], client_ip: [u8; 4], device_ip: [u8; 4]) -> bool {
     if pkt.len() < 20 {
         return false;
     }
@@ -130,8 +154,8 @@ pub fn reflect_ipv4_packet(pkt: &mut [u8]) -> bool {
     let src: [u8; 4] = pkt[12..16].try_into().unwrap();
     let dst: [u8; 4] = pkt[16..20].try_into().unwrap();
 
-    let is_loop_pair = (src == CLIENT_TUN_IP && dst == DEVICE_TUN_IP)
-        || (src == DEVICE_TUN_IP && dst == CLIENT_TUN_IP);
+    let is_loop_pair = (src == client_ip && dst == device_ip)
+        || (src == device_ip && dst == client_ip);
     if !is_loop_pair {
         return false;
     }
@@ -141,36 +165,132 @@ pub fn reflect_ipv4_packet(pkt: &mut [u8]) -> bool {
     true
 }
 
+pub fn reflect_ipv4_packet(pkt: &mut [u8]) -> bool {
+    reflect_ipv4_packet_for(pkt, CLIENT_TUN_IP, DEVICE_TUN_IP)
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+struct PeerEndpoint {
+    addr: SocketAddr,
+    is_v6: bool,
+}
+
+struct ReflectorCtx {
+    keys: WgKeyBundle,
+    tunn: Tunn,
+    client_ip: [u8; 4],
+    device_ip: [u8; 4],
+    dec_buf: Vec<u8>,
+    enc_buf: Vec<u8>,
+    last_peer: Option<PeerEndpoint>,
+    last_rx_at: Instant,
+    last_handshake_log: Option<Instant>,
+    last_err_log: Option<Instant>,
+    last_drop_log: Option<Instant>,
+    logged_reflect: bool,
+    consecutive_tunn_errs: u32,
+}
+
+fn should_log(last_at: &mut Option<Instant>, cooldown_secs: u64) -> bool {
+    let now = Instant::now();
+    if last_at.is_none_or(|prev| now.duration_since(prev) >= Duration::from_secs(cooldown_secs)) {
+        *last_at = Some(now);
+        true
+    } else {
+        false
+    }
+}
+
+async fn send_to_peer(
+    socket_v4: &UdpSocket,
+    socket_v6: Option<&UdpSocket>,
+    target: PeerEndpoint,
+    data: &[u8],
+) {
+    if target.is_v6 {
+        if let Some(s6) = socket_v6 {
+            let _ = s6.send_to(data, target.addr).await;
+        }
+    } else {
+        let _ = socket_v4.send_to(data, target.addr).await;
+    }
+}
+
+async fn recv_optional_v6(
+    sock: Option<&UdpSocket>,
+    buf: &mut [u8],
+) -> std::io::Result<(usize, SocketAddr)> {
+    match sock {
+        Some(s) => s.recv_from(buf).await,
+        None => pending().await,
+    }
+}
+
 pub struct WgReflectorHandle {
     pub port: u16,
+    pub device_ip: [u8; 4],
+    pub client_ip: [u8; 4],
     shutdown_tx: watch::Sender<bool>,
+    wake_tx: mpsc::UnboundedSender<()>,
     task: Option<JoinHandle<()>>,
 }
 
 impl WgReflectorHandle {
     pub async fn start(keys: WgKeyBundle, bind_port: u16) -> Result<Self, String> {
+        Self::start_for(keys, bind_port, "10.7.0.1").await
+    }
+
+    pub async fn start_for(
+        keys: WgKeyBundle,
+        bind_port: u16,
+        device_ip_str: &str,
+    ) -> Result<Self, String> {
+        let (client_ip, device_ip) = derive_tunnel_pair(device_ip_str);
         let server_priv = keys.decode_server_private()?;
         let client_pub = keys.decode_client_public()?;
-        let mut tunn = Tunn::new(server_priv, client_pub, None, Some(25), 0, None);
+        let tunn = Tunn::new(server_priv, client_pub, None, Some(25), 0, None);
 
-        let socket = UdpSocket::bind(("127.0.0.1", bind_port))
+        let socket_v4 = UdpSocket::bind(("127.0.0.1", bind_port))
             .await
             .map_err(|e| format!("failed to bind WireGuard loopback UDP 127.0.0.1:{bind_port}: {e}"))?;
-        let actual_port = socket
+        let actual_port = socket_v4
             .local_addr()
             .map_err(|e| format!("failed to read WireGuard socket address: {e}"))?
             .port();
+        let socket_v6 = UdpSocket::bind(("::1", actual_port)).await.ok();
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-        log_info(format!("WireGuard loopback reflector listening on 127.0.0.1:{actual_port}"));
+        let (wake_tx, mut wake_rx) = mpsc::unbounded_channel();
+        log_info(format!(
+            "WireGuard loopback reflector listening on 127.0.0.1:{actual_port} ({} <-> {})",
+            Ipv4Addr::from(client_ip),
+            Ipv4Addr::from(device_ip)
+        ));
+        if socket_v6.is_some() {
+            log_info(format!(
+                "WireGuard loopback reflector also listening on [::1]:{actual_port}"
+            ));
+        }
+
+        let mut ctx = ReflectorCtx {
+            keys,
+            tunn,
+            client_ip,
+            device_ip,
+            dec_buf: vec![0u8; MAX_PACKET],
+            enc_buf: vec![0u8; MAX_PACKET],
+            last_peer: None,
+            last_rx_at: Instant::now(),
+            last_handshake_log: None,
+            last_err_log: None,
+            last_drop_log: None,
+            logged_reflect: false,
+            consecutive_tunn_errs: 0,
+        };
 
         let task = tokio::spawn(async move {
-            let mut rx_buf = vec![0u8; MAX_PACKET];
-            let mut dec_buf = vec![0u8; MAX_PACKET];
-            let mut enc_buf = vec![0u8; MAX_PACKET];
-            let mut last_peer: Option<SocketAddr> = None;
-            let mut logged_handshake = false;
-            let mut logged_reflect = false;
+            let mut rx_buf_v4 = vec![0u8; MAX_PACKET];
+            let mut rx_buf_v6 = vec![0u8; MAX_PACKET];
             let mut ticker = interval(Duration::from_millis(250));
 
             loop {
@@ -180,31 +300,77 @@ impl WgReflectorHandle {
                             break;
                         }
                     }
-                    _ = ticker.tick() => {
-                        if let Some(peer) = last_peer {
-                            if let TunnResult::WriteToNetwork(out) = tunn.update_timers(&mut enc_buf) {
-                                let _ = socket.send_to(out, peer).await;
+                    wake = wake_rx.recv() => {
+                        let Some(()) = wake else {
+                            continue;
+                        };
+                        while wake_rx.try_recv().is_ok() {}
+                        if let Some(peer) = ctx.last_peer {
+                            let silence = ctx.last_rx_at.elapsed();
+                            if silence >= Duration::from_secs(15) {
+                                let mut sent = false;
+                                if let TunnResult::WriteToNetwork(out) = ctx.tunn.update_timers(&mut ctx.enc_buf) {
+                                    send_to_peer(&socket_v4, socket_v6.as_ref(), peer, out).await;
+                                    sent = true;
+                                }
+                                if !sent && silence >= Duration::from_secs(150) {
+                                    if let TunnResult::WriteToNetwork(init) =
+                                        ctx.tunn.format_handshake_initiation(&mut ctx.enc_buf, true)
+                                    {
+                                        send_to_peer(&socket_v4, socket_v6.as_ref(), peer, init).await;
+                                        log_info(format!(
+                                            "Nudged stale WireGuard peer {} after {}s silence",
+                                            peer.addr,
+                                            silence.as_secs()
+                                        ));
+                                    }
+                                }
                             }
                         }
                     }
-                    recv = socket.recv_from(&mut rx_buf) => {
-                        let Ok((n, peer)) = recv else {
+                    _ = ticker.tick() => {
+                        if let Some(peer) = ctx.last_peer {
+                            if let TunnResult::WriteToNetwork(out) = ctx.tunn.update_timers(&mut ctx.enc_buf) {
+                                send_to_peer(&socket_v4, socket_v6.as_ref(), peer, out).await;
+                            }
+                        }
+                    }
+                    recv = socket_v4.recv_from(&mut rx_buf_v4) => {
+                        let Ok((n, peer_addr)) = recv else {
                             continue;
                         };
-                        let peer_changed = last_peer != Some(peer);
-                        if peer_changed {
-                            logged_handshake = false;
-                            last_peer = Some(peer);
+                        let peer = PeerEndpoint { addr: peer_addr, is_v6: false };
+                        ctx.last_rx_at = Instant::now();
+                        if ctx.last_peer != Some(peer) {
+                            ctx.last_handshake_log = None;
+                            ctx.last_peer = Some(peer);
                         }
                         handle_udp_datagram(
-                            &socket,
-                            &mut tunn,
+                            &mut ctx,
+                            &socket_v4,
+                            socket_v6.as_ref(),
                             peer,
-                            &rx_buf[..n],
-                            &mut dec_buf,
-                            &mut enc_buf,
-                            &mut logged_handshake,
-                            &mut logged_reflect,
+                            &rx_buf_v4[..n],
+                            true,
+                        ).await;
+                    }
+                    recv = recv_optional_v6(socket_v6.as_ref(), &mut rx_buf_v6) => {
+                        let Ok((n, peer_addr)) = recv else {
+                            continue;
+                        };
+                        let peer = PeerEndpoint { addr: peer_addr, is_v6: true };
+                        ctx.last_rx_at = Instant::now();
+                        if ctx.last_peer != Some(peer) {
+                            ctx.last_handshake_log = None;
+                            ctx.last_peer = Some(peer);
+                        }
+                        handle_udp_datagram(
+                            &mut ctx,
+                            &socket_v4,
+                            socket_v6.as_ref(),
+                            peer,
+                            &rx_buf_v6[..n],
+                            true,
                         ).await;
                     }
                 }
@@ -214,9 +380,16 @@ impl WgReflectorHandle {
 
         Ok(Self {
             port: actual_port,
+            device_ip,
+            client_ip,
             shutdown_tx,
+            wake_tx,
             task: Some(task),
         })
+    }
+
+    pub fn nudge(&self) {
+        let _ = self.wake_tx.send(());
     }
 
     pub async fn stop(mut self) {
@@ -237,46 +410,101 @@ impl Drop for WgReflectorHandle {
 }
 
 async fn handle_udp_datagram(
-    socket: &UdpSocket,
-    tunn: &mut Tunn,
-    peer: SocketAddr,
+    ctx: &mut ReflectorCtx,
+    socket_v4: &UdpSocket,
+    socket_v6: Option<&UdpSocket>,
+    peer: PeerEndpoint,
     datagram: &[u8],
-    dec_buf: &mut [u8],
-    enc_buf: &mut [u8],
-    logged_handshake: &mut bool,
-    logged_reflect: &mut bool,
+    allow_recreate: bool,
 ) {
-    let src_ip: Option<IpAddr> = Some(peer.ip());
-    match tunn.decapsulate(src_ip, datagram, dec_buf) {
+    let src_ip: Option<IpAddr> = Some(peer.addr.ip());
+    match ctx.tunn.decapsulate(src_ip, datagram, &mut ctx.dec_buf) {
         TunnResult::WriteToNetwork(out) => {
-            if !*logged_handshake {
-                *logged_handshake = true;
-                log_info(format!("WireGuard handshake active with peer {peer}"));
+            ctx.consecutive_tunn_errs = 0;
+            if should_log(&mut ctx.last_handshake_log, 30) {
+                log_info(format!("WireGuard handshake active with peer {}", peer.addr));
             }
-            let _ = socket.send_to(out, peer).await;
-            flush_queued(socket, tunn, peer, enc_buf).await;
+            send_to_peer(socket_v4, socket_v6, peer, out).await;
+            flush_queued(socket_v4, socket_v6, &mut ctx.tunn, peer, &mut ctx.enc_buf).await;
         }
         TunnResult::WriteToTunnelV4(ip_pkt, _) => {
-            if reflect_ipv4_packet(ip_pkt) {
-                if !*logged_reflect {
-                    *logged_reflect = true;
-                    log_info("WireGuard loopback reflecting 10.7.0.2 <-> 10.7.0.1 traffic");
+            ctx.consecutive_tunn_errs = 0;
+            if reflect_ipv4_packet_for(ip_pkt, ctx.client_ip, ctx.device_ip) {
+                if !ctx.logged_reflect {
+                    ctx.logged_reflect = true;
+                    log_info(format!(
+                        "WireGuard loopback reflecting {} <-> {} traffic",
+                        Ipv4Addr::from(ctx.client_ip),
+                        Ipv4Addr::from(ctx.device_ip)
+                    ));
                 }
                 let copy = ip_pkt.to_vec();
-                if let TunnResult::WriteToNetwork(out) = tunn.encapsulate(&copy, enc_buf) {
-                    let _ = socket.send_to(out, peer).await;
+                if let TunnResult::WriteToNetwork(out) = ctx.tunn.encapsulate(&copy, &mut ctx.enc_buf) {
+                    send_to_peer(socket_v4, socket_v6, peer, out).await;
+                }
+            } else if ip_pkt.len() >= 20 && should_log(&mut ctx.last_drop_log, 5) {
+                let src = Ipv4Addr::new(ip_pkt[12], ip_pkt[13], ip_pkt[14], ip_pkt[15]);
+                let dst = Ipv4Addr::new(ip_pkt[16], ip_pkt[17], ip_pkt[18], ip_pkt[19]);
+                log_info(format!(
+                    "WireGuard dropped non-loopback IPv4 packet {src} -> {dst} (expected {} <-> {})",
+                    Ipv4Addr::from(ctx.client_ip),
+                    Ipv4Addr::from(ctx.device_ip)
+                ));
+            }
+        }
+        TunnResult::WriteToTunnelV6(_, _) => {
+            if should_log(&mut ctx.last_drop_log, 5) {
+                log_info("WireGuard ignored IPv6 tunnel packet (IPv4 loopback expected)");
+            }
+        }
+        TunnResult::Done => {}
+        TunnResult::Err(err) => {
+            ctx.consecutive_tunn_errs = ctx.consecutive_tunn_errs.saturating_add(1);
+            if should_log(&mut ctx.last_err_log, 5) {
+                log_info(format!(
+                    "WireGuard decrypt/session error from {}: {err:?}",
+                    peer.addr
+                ));
+            }
+            if allow_recreate && ctx.consecutive_tunn_errs >= 2 {
+                if let (Ok(server_priv), Ok(client_pub)) = (
+                    ctx.keys.decode_server_private(),
+                    ctx.keys.decode_client_public(),
+                ) {
+                    ctx.tunn = Tunn::new(server_priv, client_pub, None, Some(25), 0, None);
+                    ctx.consecutive_tunn_errs = 0;
+                    ctx.last_handshake_log = None;
+                    log_info(format!(
+                        "Reset stale WireGuard session for {} after consecutive errors",
+                        peer.addr
+                    ));
+                    Box::pin(handle_udp_datagram(
+                        ctx, socket_v4, socket_v6, peer, datagram, false,
+                    ))
+                    .await;
+                }
+            } else if !allow_recreate {
+                if let TunnResult::WriteToNetwork(init) =
+                    ctx.tunn.format_handshake_initiation(&mut ctx.enc_buf, false)
+                {
+                    send_to_peer(socket_v4, socket_v6, peer, init).await;
                 }
             }
         }
-        TunnResult::Done | TunnResult::WriteToTunnelV6(_, _) | TunnResult::Err(_) => {}
     }
 }
 
-async fn flush_queued(socket: &UdpSocket, tunn: &mut Tunn, peer: SocketAddr, enc_buf: &mut [u8]) {
+async fn flush_queued(
+    socket_v4: &UdpSocket,
+    socket_v6: Option<&UdpSocket>,
+    tunn: &mut Tunn,
+    peer: PeerEndpoint,
+    enc_buf: &mut [u8],
+) {
     for _ in 0..32 {
         match tunn.decapsulate(None, &[], enc_buf) {
             TunnResult::WriteToNetwork(out) => {
-                let _ = socket.send_to(out, peer).await;
+                send_to_peer(socket_v4, socket_v6, peer, out).await;
             }
             _ => break,
         }
@@ -328,10 +556,32 @@ mod tests {
         assert!(bundle.decode_client_public().is_ok());
         let conf = bundle.render_client_conf(51820);
         assert!(conf.contains("Address = 10.7.0.2/30"));
+        assert!(conf.contains("MTU = 1280"));
         assert!(conf.contains("AllowedIPs = 10.7.0.1/32"));
         assert!(conf.contains("Endpoint = 127.0.0.1:51820"));
         assert!(conf.contains(&bundle.client_private_b64));
         assert!(conf.contains(&bundle.server_public_b64));
+    }
+
+    #[test]
+    fn derive_tunnel_pair_and_custom_subnet_reflection() {
+        assert_eq!(derive_tunnel_pair("10.7.0.1"), ([10, 7, 0, 2], [10, 7, 0, 1]));
+        assert_eq!(derive_tunnel_pair("198.18.0.1"), ([198, 18, 0, 2], [198, 18, 0, 1]));
+        assert_eq!(derive_tunnel_pair("198.18.0.2"), ([198, 18, 0, 1], [198, 18, 0, 2]));
+        assert_eq!(derive_tunnel_pair("invalid"), ([10, 7, 0, 2], [10, 7, 0, 1]));
+
+        let bundle = WgKeyBundle::generate();
+        let conf = bundle.render_client_conf_for(51820, "198.18.0.1");
+        assert!(conf.contains("Address = 198.18.0.2/30"));
+        assert!(conf.contains("MTU = 1280"));
+        assert!(conf.contains("AllowedIPs = 198.18.0.1/32"));
+
+        let mut pkt = make_ipv4_tcp_syn([198, 18, 0, 2], [198, 18, 0, 1]);
+        let before_csum = u16::from_be_bytes([pkt[10], pkt[11]]);
+        assert!(reflect_ipv4_packet_for(&mut pkt, [198, 18, 0, 2], [198, 18, 0, 1]));
+        assert_eq!(&pkt[12..16], &[198, 18, 0, 1]);
+        assert_eq!(&pkt[16..20], &[198, 18, 0, 2]);
+        assert_eq!(ipv4_checksum(&pkt[0..20]), before_csum);
     }
 
     #[test]
@@ -536,6 +786,85 @@ mod tests {
                 }
                 other => panic!("unexpected session 2 decapsulate result: {other:?}"),
             }
+        }
+
+        reflector.stop().await;
+    }
+
+    #[tokio::test]
+    async fn boringtun_reflector_recovers_after_stale_session_error() {
+        let bundle = WgKeyBundle::generate();
+        let reflector = WgReflectorHandle::start_for(bundle.clone(), 0, "198.18.0.1")
+            .await
+            .expect("reflector failed to bind");
+        let server_addr: SocketAddr = format!("127.0.0.1:{}", reflector.port).parse().unwrap();
+
+        let mut enc_buf = vec![0u8; 2048];
+        let mut dec_buf = vec![0u8; 2048];
+        let mut rx_buf = vec![0u8; 2048];
+
+        // Simulate stale encrypted WireGuard transport datagrams arriving after suspension.
+        let stale_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut stale_transport = vec![0u8; 48];
+        stale_transport[0] = 4; // WireGuard Type 4 (Transport Data)
+        stale_transport[4..8].copy_from_slice(&0xDEADBEEFu32.to_le_bytes());
+        stale_sock.send_to(&stale_transport, server_addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        stale_sock.send_to(&stale_transport, server_addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        // Fresh client session should recover cleanly and reflect 198.18.0.2 <-> 198.18.0.1 traffic.
+        let mut client_tunn = Tunn::new(
+            bundle.decode_client_private().unwrap(),
+            bundle.decode_server_public().unwrap(),
+            None,
+            None,
+            1,
+            None,
+        );
+        let client_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+
+        if let TunnResult::WriteToNetwork(init) =
+            client_tunn.format_handshake_initiation(&mut enc_buf, false)
+        {
+            client_sock.send_to(init, server_addr).await.unwrap();
+        } else {
+            panic!("expected HandshakeInit after stale session");
+        }
+
+        let (n, _) =
+            tokio::time::timeout(Duration::from_secs(2), client_sock.recv_from(&mut rx_buf))
+                .await
+                .expect("handshake response timed out after stale errors")
+                .unwrap();
+        if let TunnResult::WriteToNetwork(keepalive) =
+            client_tunn.decapsulate(None, &rx_buf[..n], &mut dec_buf)
+        {
+            client_sock.send_to(keepalive, server_addr).await.unwrap();
+        } else {
+            panic!("expected keepalive after HandshakeResponse");
+        }
+
+        let outbound = make_ipv4_tcp_syn([198, 18, 0, 2], [198, 18, 0, 1]);
+        if let TunnResult::WriteToNetwork(wire) = client_tunn.encapsulate(&outbound, &mut enc_buf) {
+            client_sock.send_to(wire, server_addr).await.unwrap();
+        } else {
+            panic!("expected WriteToNetwork");
+        }
+
+        let (n, _) =
+            tokio::time::timeout(Duration::from_secs(2), client_sock.recv_from(&mut rx_buf))
+                .await
+                .expect("reflected packet timed out after stale session recovery")
+                .unwrap();
+        match client_tunn.decapsulate(None, &rx_buf[..n], &mut dec_buf) {
+            TunnResult::WriteToTunnelV4(reflected, src_ip) => {
+                assert_eq!(src_ip, std::net::Ipv4Addr::new(198, 18, 0, 1));
+                assert_eq!(&reflected[12..16], &[198, 18, 0, 1]);
+                assert_eq!(&reflected[16..20], &[198, 18, 0, 2]);
+                assert_eq!(&reflected[20..40], &outbound[20..40]);
+            }
+            other => panic!("unexpected decapsulate result after recovery: {other:?}"),
         }
 
         reflector.stop().await;

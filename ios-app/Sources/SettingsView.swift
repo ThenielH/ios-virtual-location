@@ -31,7 +31,7 @@ struct SettingsView: View {
             Form {
                 readinessSummarySection
                 connectionSetupSection
-                offlineSubwaySection
+                developerImageCacheSection
                 disclaimersSection
                 helpFaqSection
                 advancedSection
@@ -83,11 +83,11 @@ struct SettingsView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(store.isReadyToLock ? "Ready to Lock Anywhere" : "Setup Almost Done")
+                    Text(store.isReadyToLock ? "Ready to Lock" : "Setup Almost Done")
                         .font(.headline)
                     Text(
                         store.isReadyToLock
-                            ? "Pairing file installed. Keep PinLock ON in WireGuard when locking."
+                            ? "Pairing file installed. Connect to standard Wi-Fi and keep PinLock ON in WireGuard."
                             : "Import PinLock.rppairing below, then turn PinLock ON in WireGuard."
                     )
                     .font(.footnote)
@@ -204,7 +204,7 @@ struct SettingsView: View {
         }
     }
 
-    private var offlineSubwaySection: some View {
+    private var developerImageCacheSection: some View {
         Section {
             HStack(spacing: PinLockDesign.Spacing.small) {
                 if store.status.ddi_status == "downloading" {
@@ -215,7 +215,7 @@ struct SettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(store.status.has_cached_ddi ? "Ready for Offline Mode" : "Offline Support Needed Once")
+                    Text(store.status.has_cached_ddi ? "Developer Image Cached" : "Cache Developer Image (~70 MB)")
                         .font(.subheadline.bold())
                     Text(store.status.ddi_message)
                         .font(.caption)
@@ -230,8 +230,8 @@ struct SettingsView: View {
                     HStack {
                         Label(
                             store.status.ddi_status == "downloading"
-                                ? "Downloading Offline Support…"
-                                : "Download Offline Support (~70 MB)",
+                                ? "Downloading Developer Image…"
+                                : "Download Developer Image (~70 MB)",
                             systemImage: "arrow.down.circle.fill"
                         )
                         if store.status.ddi_status == "downloading" {
@@ -244,9 +244,9 @@ struct SettingsView: View {
                 .disabled(store.status.ddi_status == "downloading")
             }
         } header: {
-            Text("Offline Mode")
+            Text("Developer Disk Image Cache")
         } footer: {
-            Text("Once cached and locked, your pin works completely offline—even underground in subways, tunnels, or Airplane Mode. If signal flickers, PinLock automatically reconnects. You only need internet once after restarting your iPhone.")
+            Text("Caches Apple's ~70 MB Developer Disk Image on your iPhone so PinLock doesn't re-download it from GitHub. This does not enable connecting during SOS, Airplane Mode, or cellular-only — standard Wi-Fi is still required to activate WireGuard, connect Remote Pairing, and verify with Apple once after a reboot.")
         }
     }
 
@@ -292,8 +292,8 @@ struct SettingsView: View {
                 Label("Open 3-Step Setup Guide", systemImage: "book.pages")
             }
 
-            DisclosureGroup("Will it work offline or underground?") {
-                Text("Yes. Everything runs directly on your iPhone over a local WireGuard loopback (127.0.0.1), so no Wi-Fi or cell service is required while underground, on flights, or in poor reception. PinLock also monitors signal changes and reconnects within seconds if iOS pauses the tunnel.")
+            DisclosureGroup("Why does PinLock need Wi-Fi (and fail on SOS, cellular, or school Wi-Fi)?") {
+                Text("Official WireGuard refuses to activate from OFF when there is no internet (SOS / Airplane Mode), and Apple's iOS 26/27 Remote Pairing service is built for local Wi-Fi rather than cellular data alone. School or corporate Wi-Fi often uses 10.x.x.x subnets or blocks local routing — try switching Tunnel Subnet to 198.18.0.1 in Settings → Advanced & Diagnostics (and re-send the WireGuard config), or connect to standard Wi-Fi / another phone's Personal Hotspot. To hold a pin through a dead zone, lock while on Wi-Fi first and keep WireGuard ON.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)
@@ -321,7 +321,7 @@ struct SettingsView: View {
             }
 
             DisclosureGroup("How do I uninstall PinLock from iPhone & Computer?") {
-                Text("On iPhone: First reset your location in PinLock while WireGuard is ON. Next, open WireGuard and swipe left to delete the PinLock tunnel (and delete WireGuard if you no longer use it). Then delete the PinLock app from your Home Screen (this also removes its pairing file and cached offline image), remove the developer profile for the Apple ID you used to sign PinLock in Settings → General → VPN & Device Management, and optionally turn Developer Mode OFF in Settings → Privacy & Security.\n\nOn Windows: Delete PinLock.ipa, PinLock-Setup.exe, and any backup PinLock.rppairing file, then optionally sign out of and uninstall your sideloader (e.g. iLoader) and Apple Devices.\n\nOn macOS: Move PinLock.ipa, PinLock-Setup-macOS.dmg, PinLock-Setup.app (in Applications), and ~/Downloads/PinLock.rppairing to Trash, then optionally sign out of and remove your sideloader.")
+                Text("On iPhone: First reset your location in PinLock while WireGuard is ON. Next, open WireGuard and swipe left to delete the PinLock tunnel (and delete WireGuard if you no longer use it). Then delete the PinLock app from your Home Screen (this also removes its pairing file and cached Developer Disk Image), remove the developer profile for the Apple ID you used to sign PinLock in Settings → General → VPN & Device Management, and optionally turn Developer Mode OFF in Settings → Privacy & Security.\n\nOn Windows: Delete PinLock.ipa, PinLock-Setup.exe, and any backup PinLock.rppairing file, then optionally sign out of and uninstall your sideloader (e.g. iLoader) and Apple Devices.\n\nOn macOS: Move PinLock.ipa, PinLock-Setup-macOS.dmg, PinLock-Setup.app (in Applications), and ~/Downloads/PinLock.rppairing to Trash, then optionally sign out of and remove your sideloader.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, PinLockDesign.Spacing.xxSmall)

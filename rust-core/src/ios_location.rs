@@ -155,7 +155,7 @@ pub fn init_engine(data_dir: &Path) -> Result<(), String> {
             "not_downloaded".to_string()
         },
         ddi_message: if ddi_ready {
-            "Ready for offline use".to_string()
+            "Cached on device (~70 MB)".to_string()
         } else {
             "Not downloaded yet (~70 MB)".to_string()
         },
@@ -186,7 +186,13 @@ pub fn init_engine(data_dir: &Path) -> Result<(), String> {
 
     eng.rt.spawn(async move {
         if config.use_internal_wg {
-            let _ = start_wg_inner(keys_clone.clone(), wg_clone.clone(), shared_clone.clone()).await;
+            let _ = start_wg_inner(
+                keys_clone.clone(),
+                wg_clone.clone(),
+                shared_clone.clone(),
+                &config.device_ip,
+            )
+            .await;
         }
         supervisor_loop(dir_clone, keys_clone, wg_clone, shared_clone, cmd_rx).await;
     });
@@ -243,12 +249,12 @@ impl PinLockEngine {
     }
 
     pub fn get_wg_config(&self) -> String {
-        let port = self
+        let (port, device_ip) = self
             .shared
             .lock()
-            .map(|s| s.wg_port)
-            .unwrap_or(DEFAULT_WG_PORT);
-        self.wg_keys.render_client_conf(port)
+            .map(|s| (s.wg_port, s.config.device_ip.clone()))
+            .unwrap_or_else(|_| (DEFAULT_WG_PORT, "10.7.0.1".to_string()));
+        self.wg_keys.render_client_conf_for(port, &device_ip)
     }
 
     pub fn set_config(&self, device_ip: &str, use_internal_wg: bool) -> Result<(), String> {
@@ -258,6 +264,7 @@ impl PinLockEngine {
             .map_err(|e| format!("invalid IP address '{trimmed}': {e}"))?;
 
         let mut updated = current_config(&self.shared);
+        let ip_changed = updated.device_ip != trimmed;
         updated.device_ip = trimmed.to_string();
         updated.use_internal_wg = use_internal_wg;
         save_config(&self.data_dir, &updated)?;
@@ -266,11 +273,22 @@ impl PinLockEngine {
             guard.config = updated;
         }
 
-        if use_internal_wg {
-            self.start_wg()?;
-        } else {
-            self.stop_wg()?;
-        }
+        let keys = self.wg_keys.clone();
+        let wg_handle = self.wg_handle.clone();
+        let shared = self.shared.clone();
+        let new_ip = trimmed.to_string();
+        self.rt.spawn(async move {
+            if use_internal_wg {
+                if ip_changed {
+                    stop_wg_inner(wg_handle.clone(), shared.clone()).await;
+                }
+                if let Err(e) = start_wg_inner(keys, wg_handle, shared, &new_ip).await {
+                    log_info(format!("WireGuard start error: {e}"));
+                }
+            } else {
+                stop_wg_inner(wg_handle, shared).await;
+            }
+        });
 
         log_info(format!(
             "Updated config: ip={trimmed}, internal_wg={use_internal_wg}"
@@ -304,7 +322,8 @@ impl PinLockEngine {
         self.rt.spawn(async move {
             let cfg = current_config(&shared);
             if cfg.use_internal_wg {
-                let _ = start_wg_inner(wg_keys, wg_handle, shared.clone()).await;
+                let _ =
+                    start_wg_inner(wg_keys, wg_handle, shared.clone(), &cfg.device_ip).await;
             }
             update_status(
                 &shared,
@@ -334,8 +353,9 @@ impl PinLockEngine {
         let keys = self.wg_keys.clone();
         let wg_handle = self.wg_handle.clone();
         let shared = self.shared.clone();
+        let device_ip = current_config(&shared).device_ip;
         self.rt.spawn(async move {
-            if let Err(e) = start_wg_inner(keys, wg_handle, shared).await {
+            if let Err(e) = start_wg_inner(keys, wg_handle, shared, &device_ip).await {
                 log_info(format!("WireGuard start error: {e}"));
             }
         });
@@ -382,6 +402,10 @@ impl PinLockEngine {
     }
 
     pub fn nudge_reconnect(&self) -> Result<(), String> {
+        let wg_handle = self.wg_handle.clone();
+        self.rt.spawn(async move {
+            nudge_wg_handle(&wg_handle).await;
+        });
         self.cmd_tx
             .send(EngineCmd::Heartbeat)
             .map_err(|_| "engine supervisor stopped".to_string())
@@ -392,7 +416,7 @@ impl PinLockEngine {
         let shared = self.shared.clone();
 
         if has_cached_ddi(&dir) {
-            set_ddi_status(&shared, "ready", "Ready for offline use");
+            set_ddi_status(&shared, "ready", "Cached on device (~70 MB)");
             return Ok(());
         }
 
@@ -402,11 +426,15 @@ impl PinLockEngine {
             }
         }
 
-        set_ddi_status(&shared, "downloading", "Downloading offline support (~70 MB)...");
+        set_ddi_status(
+            &shared,
+            "downloading",
+            "Downloading Developer Disk Image (~70 MB)...",
+        );
         self.rt.spawn(async move {
             match download_ddi_if_needed(dir).await {
                 Ok(()) => {
-                    set_ddi_status(&shared, "ready", "Ready for offline use");
+                    set_ddi_status(&shared, "ready", "Cached on device (~70 MB)");
                 }
                 Err(e) => {
                     log_info(format!("DDI download error: {e}"));
@@ -442,7 +470,7 @@ impl PinLockEngine {
 
         let has_ddi = self.has_cached_ddi();
         let (ddi_status, ddi_message) = if has_ddi && snap.ddi_status != "ready" {
-            ("ready".to_string(), "Ready for offline use".to_string())
+            ("ready".to_string(), "Cached on device (~70 MB)".to_string())
         } else {
             (snap.ddi_status, snap.ddi_message)
         };
@@ -494,20 +522,35 @@ async fn pair_remote_on_device(data_dir: PathBuf, cfg: PersistedConfig) -> Resul
     Ok(())
 }
 
+async fn nudge_wg_handle(wg_handle: &Arc<AsyncMutex<Option<WgReflectorHandle>>>) {
+    let guard = wg_handle.lock().await;
+    if let Some(handle) = guard.as_ref() {
+        handle.nudge();
+    }
+}
+
 async fn start_wg_inner(
     keys: WgKeyBundle,
     wg_handle: Arc<AsyncMutex<Option<WgReflectorHandle>>>,
     shared: Arc<Mutex<SharedState>>,
+    device_ip: &str,
 ) -> Result<(), String> {
     let mut guard = wg_handle.lock().await;
-    if guard.is_some() {
-        return Ok(());
+    if let Some(existing) = guard.as_ref() {
+        let desired_ip = crate::wg_loopback::derive_tunnel_pair(device_ip).1;
+        if existing.device_ip == desired_ip {
+            existing.nudge();
+            return Ok(());
+        }
+        if let Some(old) = guard.take() {
+            old.stop().await;
+        }
     }
-    let handle = match WgReflectorHandle::start(keys.clone(), DEFAULT_WG_PORT).await {
+    let handle = match WgReflectorHandle::start_for(keys.clone(), DEFAULT_WG_PORT, device_ip).await {
         Ok(h) => h,
         Err(e) => {
             log_info(format!("Primary port {DEFAULT_WG_PORT} busy ({e}), trying fallback"));
-            WgReflectorHandle::start(keys, 0).await?
+            WgReflectorHandle::start_for(keys, 0, device_ip).await?
         }
     };
     let port = handle.port;
@@ -728,7 +771,10 @@ async fn supervisor_loop(
                 Some(lng),
                 consecutive_failures,
             );
-            if let Err(e) = start_wg_inner(wg_keys.clone(), wg_handle.clone(), shared.clone()).await {
+            if let Err(e) =
+                start_wg_inner(wg_keys.clone(), wg_handle.clone(), shared.clone(), &cfg.device_ip)
+                    .await
+            {
                 log_info(format!("WireGuard error: {e}"));
                 consecutive_failures = consecutive_failures.saturating_add(1);
                 let delay = reconnect_backoff_secs(consecutive_failures);
@@ -765,6 +811,7 @@ async fn supervisor_loop(
                 }
                 continue;
             }
+            nudge_wg_handle(&wg_handle).await;
         }
 
         match run_location_session(
@@ -821,9 +868,9 @@ async fn supervisor_loop(
                     } else {
                         let hint = if err.contains("Timed out")
                             || err.contains("refused")
-                            || err.contains("10.7.0.1")
+                            || err.contains(&cfg.device_ip)
                         {
-                            format!("{err} — ensure WireGuard is ON")
+                            format!("{err} — ensure WireGuard is ON and connected to standard Wi-Fi")
                         } else {
                             err
                         };
@@ -1078,7 +1125,7 @@ async fn connect_location_client(
             )
             .await?;
             if has_cached_ddi(&data_dir) {
-                set_ddi_status(&shared, "ready", "Ready for offline use");
+                set_ddi_status(&shared, "ready", "Cached on device (~70 MB)");
             }
 
             drop(guard);
@@ -1453,7 +1500,8 @@ async fn one_shot_clear(
     shared: Arc<Mutex<SharedState>>,
 ) -> Result<(), String> {
     if cfg.use_internal_wg {
-        let _ = start_wg_inner(wg_keys, wg_handle, shared).await;
+        let _ = start_wg_inner(wg_keys, wg_handle.clone(), shared, &cfg.device_ip).await;
+        nudge_wg_handle(&wg_handle).await;
     }
 
     let (mut guard, handshake) = if data_dir.join(RP_PAIRING_FILENAME).exists() {
@@ -1570,13 +1618,13 @@ mod tests {
             use_internal_wg: true,
             rp_port: 49152,
             ddi_status: "ready".to_string(),
-            ddi_message: "Ready for offline use".to_string(),
+            ddi_message: "Cached on device (~70 MB)".to_string(),
             reconnect_attempt: 2,
         };
         let encoded = serde_json::to_string(&status).expect("serialize EngineStatus");
         let parsed: serde_json::Value = serde_json::from_str(&encoded).expect("parse JSON");
         assert_eq!(parsed["ddi_status"], "ready");
-        assert_eq!(parsed["ddi_message"], "Ready for offline use");
+        assert_eq!(parsed["ddi_message"], "Cached on device (~70 MB)");
         assert_eq!(parsed["reconnect_attempt"], 2);
     }
 }
