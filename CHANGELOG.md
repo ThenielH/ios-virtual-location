@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.5
+
+### Highlights
+- **Clash Mi Offline & Cellular Support (Default):** Uses Clash Mi's native Mihomo loopback TUN (`PinLock-ClashMi.yaml`, `No Overwrite`) so locking works offline in SOS / Airplane Mode, subways, and on cellular after a single post-reboot Developer Disk Image mount, with WireGuard selectable as a fallback and a `198.19.0.1` school/enterprise Wi-Fi subnet preset.
+- **WireGuard Loopback Recovery Hardening:** Improved IPv4/IPv6 loopback reflection and automatic session recovery on transient tunnel errors.
+- **Readable Text Across All iPhone Sizes:** Replaced clipped capsule borders with padded rounded glass containers and multi-line wrapping so the top `Real GPS` bar, toast notifications, and cards never clip text.
+- **Cleaner Map & Search Controls:** Removed the unused Enter Coordinates sheet, added an **`×`** button to dismiss a selected pin and collapse the bottom menu, upgraded Map Type to an expandable **Standard / Hybrid / Satellite** menu, and fixed search dropdown results getting crushed by the keyboard.
+- **Quick Setup & Advanced Safety:** Step 2 in Quick Setup now turns green when the VPN config is sent (removing the redundant Copy Config button); on-device pairing now times out cleanly after 12s with inline status feedback; and added caution banners, confirmation prompts, and 1-tap default resets to all advanced/changeable settings.
+
 ## v1.0.4
 
 ### Highlights
