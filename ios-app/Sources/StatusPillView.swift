@@ -20,6 +20,8 @@ struct StatusPillView: View {
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
         Button(action: action) {
             HStack(spacing: PinLockDesign.Spacing.xSmall) {
                 statusIndicator
@@ -29,30 +31,36 @@ struct StatusPillView: View {
                         Text(store.friendlyStatusTitle)
                             .font(.subheadline.bold())
                             .foregroundStyle(.primary)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         if store.isLocked && !store.isOnline {
                             let isClashMi = store.vpnAppChoice == .clashMi
                             Text(isClashMi ? "OFFLINE" : "NO SIGNAL")
-                                .font(.caption.bold())
+                                .font(.caption2.bold())
                                 .foregroundStyle(isClashMi ? .green : .orange)
                                 .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
+                                .padding(.vertical, 2)
                                 .background((isClashMi ? Color.green : Color.orange).opacity(0.16), in: Capsule())
+                                .fixedSize()
                         }
                     }
 
                     Text(store.friendlyStatusSubtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, PinLockDesign.Spacing.medium)
-            .padding(.vertical, PinLockDesign.Spacing.xSmall)
-            .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
-            .contentShape(Capsule())
-            .pinLockGlassCapsule(interactive: true)
+            .padding(.vertical, 10)
+            .frame(minHeight: PinLockDesign.Layout.minTouchTarget, alignment: .leading)
+            .contentShape(shape)
+            .pinLockGlassSurface(cornerRadius: 18, interactive: true, shieldTaps: false)
         }
         .buttonStyle(PinLockPressButtonStyle())
         .accessibilityElement(children: .combine)

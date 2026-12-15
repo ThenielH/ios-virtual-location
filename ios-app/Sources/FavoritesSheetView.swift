@@ -83,15 +83,18 @@ private struct FavoriteRowView: View {
                         Text(favorite.name)
                             .font(.headline)
                             .foregroundStyle(.primary)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
                         Text(
                             favorite.subtitle
                                 ?? String(format: "%.5f, %.5f", favorite.latitude, favorite.longitude)
                         )
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: PinLockDesign.Spacing.xSmall)
                 }
                 .contentShape(Rectangle())
             }
@@ -104,6 +107,7 @@ private struct FavoriteRowView: View {
             .tint(isCurrentlyLocked ? .green : .blue)
             .controlSize(.small)
             .frame(minHeight: 36)
+            .fixedSize()
             .accessibilityLabel(isCurrentlyLocked ? "\(favorite.name) is currently locked" : "Lock location to \(favorite.name)")
         }
         .padding(.vertical, PinLockDesign.Spacing.xxSmall)

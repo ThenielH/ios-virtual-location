@@ -9,8 +9,7 @@ struct OnboardingView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var showPairingImporter = false
-    @State private var copiedConfig = false
-    @State private var resetCopiedTask: Task<Void, Never>?
+    @State private var sharePayload: VpnSharePayload?
 
     private var alwaysLocationGranted: Bool {
         store.locationAuthStatus == .authorizedAlways
@@ -40,9 +39,6 @@ struct OnboardingView: View {
                     }
                 }
             }
-            .onChange(of: store.vpnAppChoice) { _, _ in
-                copiedConfig = false
-            }
             .fileImporter(
                 isPresented: $showPairingImporter,
                 allowedContentTypes: [.data, .propertyList, .item],
@@ -50,6 +46,11 @@ struct OnboardingView: View {
             ) { result in
                 if case let .success(urls) = result, let first = urls.first {
                     store.importPairingFile(from: first)
+                }
+            }
+            .pinLockSharePresenter(payload: $sharePayload) { completedPayload, completed in
+                if completed {
+                    store.markVpnConfigSent(for: completedPayload.choice)
                 }
             }
         }
@@ -60,10 +61,12 @@ struct OnboardingView: View {
             Label("Pin Your Location Anywhere", systemImage: "lock.shield.fill")
                 .font(.title2.bold())
                 .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
 
             Text("Set up these 3 items once to pin your iPhone's GPS wirelessly — works offline (SOS / Airplane Mode) and on cellular with Clash Mi.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(PinLockDesign.Spacing.medium)
@@ -95,6 +98,7 @@ struct OnboardingView: View {
 
     private var stepTwoCard: some View {
         let isClashMi = store.vpnAppChoice == .clashMi
+        let isSent = store.hasSentCurrentVpnConfig
         let vpnChoiceBinding = Binding<VpnAppChoice>(
             get: { store.vpnAppChoice },
             set: { store.selectVpnApp($0) }
@@ -106,82 +110,80 @@ struct OnboardingView: View {
             subtitle: isClashMi
                 ? "Recommended: Clash Mi runs a native on-device loopback TUN that activates even offline (SOS / Airplane Mode) and on cellular. Import PinLock-ClashMi.yaml with No Overwrite and switch it ON."
                 : "WireGuard fallback: requires standard Wi-Fi and refuses to turn ON during SOS. Switch to Clash Mi below for offline & cellular support.",
-            isComplete: nil,
-            statusLabel: isClashMi ? "Offline Ready" : "Wi-Fi Only"
+            isComplete: isSent,
+            statusLabel: isSent ? "Sent" : (isClashMi ? "Offline Ready" : "Wi-Fi Only")
         ) {
-            VStack(spacing: PinLockDesign.Spacing.xSmall) {
+            VStack(alignment: .leading, spacing: PinLockDesign.Spacing.xSmall) {
                 Picker("VPN App", selection: vpnChoiceBinding) {
                     Text("Clash Mi").tag(VpnAppChoice.clashMi)
                     Text("WireGuard").tag(VpnAppChoice.wireguard)
                 }
                 .pickerStyle(.segmented)
 
-                if isClashMi {
-                    if let url = store.exportClashMiConfigURL() {
-                        ShareLink(item: url) {
-                            Label("Send Config to Clash Mi", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
-                    }
+                if isSent {
+                    Label(
+                        "Config sent — make sure PinLock is ON in \(store.vpnAppChoice.shortName)",
+                        systemImage: "checkmark.circle.fill"
+                    )
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.green)
+                    .fixedSize(horizontal: false, vertical: true)
 
                     Button {
-                        resetCopiedTask?.cancel()
-                        store.copyClashMiConfig()
-                        copiedConfig = true
-                        resetCopiedTask = Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            guard !Task.isCancelled else { return }
-                            copiedConfig = false
-                        }
+                        presentConfigShareSheet()
+                    } label: {
+                        Label("Send Config Again", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.green)
+                    .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
+                } else {
+                    Button {
+                        presentConfigShareSheet()
                     } label: {
                         Label(
-                            copiedConfig ? "YAML Copied" : "Copy YAML Instead",
-                            systemImage: copiedConfig ? "checkmark" : "doc.on.doc"
+                            isClashMi ? "Send Config to Clash Mi" : "Send Config to WireGuard",
+                            systemImage: "square.and.arrow.up"
                         )
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(copiedConfig ? .green : .secondary)
+                    .buttonStyle(.borderedProminent)
                     .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
 
+                    Button {
+                        store.markVpnConfigSent(for: store.vpnAppChoice)
+                    } label: {
+                        Text("I Already Imported It in \(store.vpnAppChoice.shortName)")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.secondary)
+                    .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
+                }
+
+                if isClashMi {
                     Text("In Clash Mi: import with No Overwrite, select the PinLock profile, and toggle it ON. Zero internet traffic leaves your phone.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    if let url = store.exportWgConfigURL() {
-                        ShareLink(item: url) {
-                            Label("Send Config to WireGuard", systemImage: "square.and.arrow.up")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
-                    }
-
-                    Button {
-                        resetCopiedTask?.cancel()
-                        store.copyWgConfig()
-                        copiedConfig = true
-                        resetCopiedTask = Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            guard !Task.isCancelled else { return }
-                            copiedConfig = false
-                        }
-                    } label: {
-                        Label(
-                            copiedConfig ? "Config Copied" : "Copy Config Instead",
-                            systemImage: copiedConfig ? "checkmark" : "doc.on.doc"
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(copiedConfig ? .green : .secondary)
-                    .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
                 }
             }
         }
+    }
+
+    private func presentConfigShareSheet() {
+        let choice = store.vpnAppChoice
+        let url = choice == .clashMi ? store.exportClashMiConfigURL() : store.exportWgConfigURL()
+        guard let url else {
+            store.errorHaptic += 1
+            store.showToast("Could Not Create Config", subtitle: "Try restarting PinLock", icon: "xmark.circle.fill", style: .error)
+            return
+        }
+        store.selectionHaptic += 1
+        sharePayload = VpnSharePayload(url: url, choice: choice)
     }
 
     private var stepThreeCard: some View {
@@ -263,8 +265,9 @@ private struct OnboardingStepCard<Actions: View>: View {
                 Text(title)
                     .font(.headline)
                     .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                Spacer()
+                Spacer(minLength: PinLockDesign.Spacing.xSmall)
 
                 Text(statusLabel)
                     .font(.caption.bold())
@@ -272,11 +275,13 @@ private struct OnboardingStepCard<Actions: View>: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(badgeColor.opacity(0.14), in: Capsule())
+                    .fixedSize()
             }
 
             Text(subtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             actions
         }

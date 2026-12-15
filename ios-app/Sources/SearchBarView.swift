@@ -14,38 +14,73 @@ struct SearchBarView: View {
     let onSelectSuggestion: (MKLocalSearchCompletion) -> Void
     let onSelectResult: (MKMapItem) -> Void
     let onClearSearch: () -> Void
-    let onOpenOfflineHelpers: (ActiveSheet) -> Void
+    let onOpenSavedPlaces: () -> Void
+    var isSearchFocused: FocusState<Bool>.Binding
+
+    private var showCancelButton: Bool {
+        isSearchFocused.wrappedValue
+            || !query.isEmpty
+            || !results.isEmpty
+            || !suggestions.isEmpty
+            || hasSearchedWithNoResults
+    }
 
     var body: some View {
         VStack(spacing: PinLockDesign.Spacing.xSmall) {
             HStack(spacing: PinLockDesign.Spacing.xSmall) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                HStack(spacing: PinLockDesign.Spacing.xSmall) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
 
-                TextField("Search city, address, or landmark…", text: $query)
-                    .textInputAutocapitalization(.words)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    .onSubmit(onSubmitSearch)
+                    TextField("Search city, address, or landmark…", text: $query)
+                        .focused(isSearchFocused)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .onSubmit(onSubmitSearch)
 
-                if isSearching {
-                    ProgressView()
-                        .controlSize(.small)
-                } else if !query.isEmpty {
-                    Button(action: onClearSearch) {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, height: 36)
-                            .contentShape(Circle())
+                    if isSearching {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else if !query.isEmpty {
+                        Button {
+                            query = ""
+                            results = []
+                            suggestions = []
+                            hasSearchedWithNoResults = false
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PinLockPressButtonStyle())
+                        .accessibilityLabel("Clear search text")
+                    }
+                }
+                .padding(.horizontal, PinLockDesign.Spacing.small)
+                .padding(.vertical, 10)
+                .pinLockGlassSurface(cornerRadius: PinLockDesign.Radius.control)
+
+                if showCancelButton {
+                    Button {
+                        isSearchFocused.wrappedValue = false
+                        onClearSearch()
+                    } label: {
+                        Text("Cancel")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, PinLockDesign.Spacing.small)
+                            .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
+                            .contentShape(RoundedRectangle(cornerRadius: PinLockDesign.Radius.control, style: .continuous))
+                            .pinLockGlassSurface(cornerRadius: PinLockDesign.Radius.control, interactive: true, shieldTaps: false)
                     }
                     .buttonStyle(PinLockPressButtonStyle())
-                    .accessibilityLabel("Clear search")
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, PinLockDesign.Spacing.small)
-            .padding(.vertical, 10)
-            .pinLockGlassSurface(cornerRadius: PinLockDesign.Radius.control)
+            .animation(PinLockDesign.snappyAnimation, value: showCancelButton)
 
             if !results.isEmpty {
                 searchResultsDropdown
@@ -58,93 +93,113 @@ struct SearchBarView: View {
     }
 
     private var autocompleteDropdown: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(suggestions.enumerated()), id: \.offset) { idx, item in
-                    Button {
-                        onSelectSuggestion(item)
-                    } label: {
-                        HStack(spacing: PinLockDesign.Spacing.small) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24)
-                                .accessibilityHidden(true)
+        let rows = LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(suggestions.enumerated()), id: \.offset) { idx, item in
+                Button {
+                    onSelectSuggestion(item)
+                } label: {
+                    HStack(alignment: .center, spacing: PinLockDesign.Spacing.small) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24)
+                            .accessibilityHidden(true)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title)
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                if !item.subtitle.isEmpty {
-                                    Text(item.subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if !item.subtitle.isEmpty {
+                                Text(item.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
                         }
-                        .frame(maxWidth: .infinity, minHeight: PinLockDesign.Layout.minTouchTarget, alignment: .leading)
-                        .padding(.horizontal, PinLockDesign.Spacing.small)
-                        .padding(.vertical, PinLockDesign.Spacing.xSmall)
-                        .contentShape(Rectangle())
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, minHeight: PinLockDesign.Layout.minTouchTarget, alignment: .leading)
+                    .padding(.horizontal, PinLockDesign.Spacing.small)
+                    .padding(.vertical, PinLockDesign.Spacing.xSmall)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                    if idx < suggestions.count - 1 {
-                        Divider()
-                    }
+                if idx < suggestions.count - 1 {
+                    Divider()
                 }
             }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .frame(maxHeight: 240)
+
+        return ViewThatFits(in: .vertical) {
+            rows
+            ScrollView {
+                rows
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollIndicators(.visible)
+        }
+        .frame(maxHeight: 340)
         .pinLockGlassSurface(cornerRadius: PinLockDesign.Radius.control)
     }
 
     private var searchResultsDropdown: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(results.enumerated()), id: \.offset) { idx, item in
-                    Button {
-                        onSelectResult(item)
-                    } label: {
-                        HStack(spacing: PinLockDesign.Spacing.small) {
-                            Image(systemName: "mappin.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(.blue)
-                                .accessibilityHidden(true)
+        let rows = LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(results.enumerated()), id: \.offset) { idx, item in
+                Button {
+                    onSelectResult(item)
+                } label: {
+                    HStack(alignment: .center, spacing: PinLockDesign.Spacing.small) {
+                        Image(systemName: "mappin.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.blue)
+                            .accessibilityHidden(true)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name ?? "Selected Place")
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                if let subtitle = item.placemark.title, !subtitle.isEmpty {
-                                    Text(subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.name ?? "Selected Place")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let subtitle = item.placemark.title, !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
                         }
-                        .frame(maxWidth: .infinity, minHeight: PinLockDesign.Layout.minTouchTarget, alignment: .leading)
-                        .padding(.horizontal, PinLockDesign.Spacing.small)
-                        .padding(.vertical, PinLockDesign.Spacing.xSmall)
-                        .contentShape(Rectangle())
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, minHeight: PinLockDesign.Layout.minTouchTarget, alignment: .leading)
+                    .padding(.horizontal, PinLockDesign.Spacing.small)
+                    .padding(.vertical, PinLockDesign.Spacing.xSmall)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                    if idx < results.count - 1 {
-                        Divider()
-                    }
+                if idx < results.count - 1 {
+                    Divider()
                 }
             }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .frame(maxHeight: 240)
+
+        return ViewThatFits(in: .vertical) {
+            rows
+            ScrollView {
+                rows
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollIndicators(.visible)
+        }
+        .frame(maxHeight: 340)
         .pinLockGlassSurface(cornerRadius: PinLockDesign.Radius.control)
     }
 
@@ -156,30 +211,24 @@ struct SearchBarView: View {
             )
             .font(.subheadline.bold())
             .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
 
             Text(
                 store.isOnline
                     ? "Try a street address, neighborhood, or tap the map directly."
                     : (store.vpnAppChoice == .clashMi
-                        ? "Map search needs internet, but Clash Mi lets you lock Saved Places, coordinates, or map pins offline."
+                        ? "Map search needs internet, but Clash Mi lets you lock Saved Places or map pins offline."
                         : "Connect to Wi-Fi to search or lock with WireGuard (or switch to Clash Mi in Settings for offline use).")
             )
             .font(.footnote)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: PinLockDesign.Spacing.xSmall) {
-                Button("Saved Places", systemImage: "star.fill") {
-                    onOpenOfflineHelpers(.favorites)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button("Coordinates", systemImage: "number") {
-                    onOpenOfflineHelpers(.coordinates)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            Button("Saved Places", systemImage: "star.fill") {
+                onOpenSavedPlaces()
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(PinLockDesign.Spacing.small)

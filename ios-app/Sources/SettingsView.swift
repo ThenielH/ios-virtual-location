@@ -10,16 +10,59 @@ struct SettingsView: View {
 
     @State private var showPairingImporter = false
     @State private var activeSettingsSheet: ActiveSettingsSheet?
-    @State private var copiedConfig = false
+    @State private var sharePayload: VpnSharePayload?
+    @State private var pendingConfirmation: SettingsConfirmation?
     @State private var showLaunchReminders = true
     @State private var didAppear = false
-    @State private var resetCopyTask: Task<Void, Never>?
 
     private enum ActiveSettingsSheet: String, Identifiable {
         case onboarding
         case disclaimers
 
         var id: String { rawValue }
+    }
+
+    private enum SettingsConfirmation: Identifiable {
+        case replacePairingFile
+        case switchVpnApp(VpnAppChoice)
+        case forceResetGPS
+
+        var id: String {
+            switch self {
+            case .replacePairingFile: return "replace_pairing"
+            case .switchVpnApp(let choice): return "switch_vpn_\(choice.rawValue)"
+            case .forceResetGPS: return "force_reset_gps"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .replacePairingFile:
+                return "Replace Working Pairing File?"
+            case .switchVpnApp(let choice):
+                return "Switch Loopback VPN to \(choice.shortName)?"
+            case .forceResetGPS:
+                return "Force Reset to Real GPS?"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .replacePairingFile:
+                return "Caution: Replacing a working pairing file with the wrong file will stop PinLock from connecting until you re-import a valid PinLock.rppairing from PinLock-Setup."
+            case .switchVpnApp(let choice):
+                return "Caution: Switching VPN apps stops locking until you turn OFF the old VPN tunnel, send the new config to \(choice.shortName), and switch PinLock ON there."
+            case .forceResetGPS:
+                return "Immediately clears your active virtual pin and returns your iPhone to its real GPS location."
+            }
+        }
+    }
+
+    private var isConfirmationPresented: Binding<Bool> {
+        Binding(
+            get: { pendingConfirmation != nil },
+            set: { if !$0 { pendingConfirmation = nil } }
+        )
     }
 
     private var alwaysLocationGranted: Bool {
@@ -60,6 +103,32 @@ struct SettingsView: View {
                     DisclaimersSheetView()
                 }
             }
+            .pinLockSharePresenter(payload: $sharePayload) { completedPayload, completed in
+                if completed {
+                    store.markVpnConfigSent(for: completedPayload.choice)
+                }
+            }
+            .alert(pendingConfirmation?.title ?? "", isPresented: isConfirmationPresented, presenting: pendingConfirmation) { confirmation in
+                switch confirmation {
+                case .replacePairingFile:
+                    Button("Choose New File", role: .destructive) {
+                        showPairingImporter = true
+                    }
+                    Button("Cancel", role: .cancel) {}
+                case .switchVpnApp(let choice):
+                    Button("Switch to \(choice.shortName)") {
+                        store.selectVpnApp(choice)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                case .forceResetGPS:
+                    Button("Reset GPS Now", role: .destructive) {
+                        store.forceResetGPS()
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
+            } message: { confirmation in
+                Text(confirmation.message)
+            }
             .onAppear {
                 didAppear = false
                 showLaunchReminders = !store.hideStartupDisclaimers
@@ -68,13 +137,19 @@ struct SettingsView: View {
             .onChange(of: store.hideStartupDisclaimers) { _, hidden in
                 showLaunchReminders = !hidden
             }
-            .onChange(of: store.vpnAppChoice) { _, _ in
-                copiedConfig = false
-            }
-            .onDisappear {
-                resetCopyTask?.cancel()
-            }
         }
+    }
+
+    private func presentConfigShareSheet() {
+        let choice = store.vpnAppChoice
+        let url = choice == .clashMi ? store.exportClashMiConfigURL() : store.exportWgConfigURL()
+        guard let url else {
+            store.errorHaptic += 1
+            store.showToast("Could Not Create Config", subtitle: "Try restarting PinLock", icon: "xmark.circle.fill", style: .error)
+            return
+        }
+        store.selectionHaptic += 1
+        sharePayload = VpnSharePayload(url: url, choice: choice)
     }
 
     private var readinessSummarySection: some View {
@@ -88,6 +163,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(store.isReadyToLock ? "Ready to Lock" : "Setup Almost Done")
                         .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(
                         store.isReadyToLock
                             ? "Pairing file installed. Keep PinLock ON in \(store.vpnAppChoice.shortName) when locking."
@@ -95,6 +171,7 @@ struct SettingsView: View {
                     )
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.vertical, PinLockDesign.Spacing.xxSmall)
@@ -114,7 +191,11 @@ struct SettingsView: View {
             }
 
             Button {
-                showPairingImporter = true
+                if store.isReadyToLock {
+                    pendingConfirmation = .replacePairingFile
+                } else {
+                    showPairingImporter = true
+                }
             } label: {
                 Label(
                     store.isReadyToLock ? "Replace Pairing File (.rppairing)" : "Import Pairing File (.rppairing)",
@@ -124,7 +205,14 @@ struct SettingsView: View {
 
             let vpnChoiceBinding = Binding<VpnAppChoice>(
                 get: { store.vpnAppChoice },
-                set: { store.selectVpnApp($0) }
+                set: { newChoice in
+                    guard newChoice != store.vpnAppChoice else { return }
+                    if store.isReadyToLock || store.hasSentCurrentVpnConfig || store.isLockActive {
+                        pendingConfirmation = .switchVpnApp(newChoice)
+                    } else {
+                        store.selectVpnApp(newChoice)
+                    }
+                }
             )
             Picker("Loopback VPN App", selection: vpnChoiceBinding) {
                 ForEach(VpnAppChoice.allCases) { choice in
@@ -132,60 +220,25 @@ struct SettingsView: View {
                 }
             }
 
+            Button {
+                presentConfigShareSheet()
+            } label: {
+                Label(
+                    store.vpnAppChoice == .clashMi ? "Send Config to Clash Mi" : "Send Config to WireGuard",
+                    systemImage: "square.and.arrow.up"
+                )
+            }
+
             if store.vpnAppChoice == .clashMi {
-                if let url = store.exportClashMiConfigURL() {
-                    ShareLink(item: url) {
-                        Label("Send Config to Clash Mi", systemImage: "square.and.arrow.up")
-                    }
-                }
-
-                Button {
-                    resetCopyTask?.cancel()
-                    store.copyClashMiConfig()
-                    copiedConfig = true
-                    resetCopyTask = Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        guard !Task.isCancelled else { return }
-                        copiedConfig = false
-                    }
-                } label: {
-                    Label(
-                        copiedConfig ? "Copied Clash Mi YAML" : "Copy Clash Mi YAML",
-                        systemImage: copiedConfig ? "checkmark.circle.fill" : "doc.on.doc"
-                    )
-                    .foregroundStyle(copiedConfig ? .green : .accentColor)
-                }
-
                 Text("Recommended: Activates offline (SOS / Airplane Mode) and on cellular once the Developer Image is mounted after a reboot. In Clash Mi, import with No Overwrite and switch the tunnel ON.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
-                if let url = store.exportWgConfigURL() {
-                    ShareLink(item: url) {
-                        Label("Send Config to WireGuard", systemImage: "square.and.arrow.up")
-                    }
-                }
-
-                Button {
-                    resetCopyTask?.cancel()
-                    store.copyWgConfig()
-                    copiedConfig = true
-                    resetCopyTask = Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        guard !Task.isCancelled else { return }
-                        copiedConfig = false
-                    }
-                } label: {
-                    Label(
-                        copiedConfig ? "Copied WireGuard Config" : "Copy WireGuard Config",
-                        systemImage: copiedConfig ? "checkmark.circle.fill" : "doc.on.doc"
-                    )
-                    .foregroundStyle(copiedConfig ? .green : .accentColor)
-                }
-
-                Text("Note: WireGuard refuses to activate during SOS/no-service and often fails on cellular. Switch to Clash Mi above for offline & cellular support.")
+                Text("Caution: WireGuard refuses to activate during SOS/no-service and often fails on cellular. Switching VPN apps requires turning OFF the previous tunnel and re-importing the new config.")
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             LabeledContent("Background Location") {
@@ -213,7 +266,11 @@ struct SettingsView: View {
             }
 
             Button(role: .destructive) {
-                store.forceResetGPS()
+                if store.isLockActive {
+                    pendingConfirmation = .forceResetGPS
+                } else {
+                    store.forceResetGPS()
+                }
             } label: {
                 HStack {
                     Label(
@@ -263,9 +320,11 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.status.has_cached_ddi ? "Developer Image Cached" : "Cache Developer Image (~70 MB)")
                         .font(.subheadline.bold())
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(store.status.ddi_message)
                         .font(.caption)
                         .foregroundStyle(store.status.ddi_status == "error" ? .red : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 

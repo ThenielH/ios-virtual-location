@@ -6,10 +6,10 @@ struct BottomActionCard: View {
 
     let selectedCoord: CLLocationCoordinate2D?
     let onUIInteraction: () -> Void
+    let onClearSelection: () -> Void
     let onRequestSaveFavorite: () -> Void
     let onSelectCurrentLocation: () -> Void
     let onOpenFavorites: () -> Void
-    let onOpenCoordinates: () -> Void
     let onOpenSetup: () -> Void
     let onOpenSettings: () -> Void
     let onOpenDisclaimers: () -> Void
@@ -105,9 +105,11 @@ struct BottomActionCard: View {
                 Text("Tap the Map to Drop a Pin")
                     .font(.headline)
                     .foregroundStyle(.primary)
-                Text("Or search above, paste coordinates, or pick a saved place.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Or search above or pick a saved place.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
         }
@@ -139,17 +141,6 @@ struct BottomActionCard: View {
             .buttonStyle(.bordered)
             .controlSize(.regular)
 
-            Button {
-                onUIInteraction()
-                onOpenCoordinates()
-            } label: {
-                Label("Coords", systemImage: "number")
-                    .frame(minHeight: 30)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
-
             if store.isLockActive {
                 Spacer()
                 resetActionButton
@@ -158,61 +149,86 @@ struct BottomActionCard: View {
     }
 
     private func pinHeaderRow(for coord: CLLocationCoordinate2D) -> some View {
-        HStack(alignment: .center, spacing: PinLockDesign.Spacing.xSmall) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: PinLockDesign.Spacing.xxSmall) {
-                    Text(store.selectedPlaceName ?? "Selected Pin")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+        VStack(alignment: .leading, spacing: PinLockDesign.Spacing.xSmall) {
+            HStack(alignment: .top, spacing: PinLockDesign.Spacing.xSmall) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: PinLockDesign.Spacing.xxSmall) {
+                        Text(store.selectedPlaceName ?? "Selected Pin")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
 
-                    if matchesLocked {
-                        Image(systemName: "lock.fill")
-                            .font(.caption.bold())
-                            .foregroundStyle(.green)
-                            .accessibilityLabel("Currently locked")
+                        if matchesLocked {
+                            Image(systemName: "lock.fill")
+                                .font(.caption.bold())
+                                .foregroundStyle(.green)
+                                .accessibilityLabel("Currently locked")
+                        }
                     }
+
+                    Text(String(format: "%.6f, %.6f", coord.latitude, coord.longitude))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
 
-                Text(String(format: "%.6f, %.6f", coord.latitude, coord.longitude))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+                Spacer(minLength: PinLockDesign.Spacing.xSmall)
 
-            Spacer()
-
-            Button {
-                onUIInteraction()
-                onRequestSaveFavorite()
-            } label: {
-                Label(alreadySaved ? "Saved" : "Save Place", systemImage: alreadySaved ? "star.fill" : "star")
-                    .frame(minHeight: 30)
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.bordered)
-            .tint(alreadySaved ? .yellow : .blue)
-            .controlSize(.small)
-            .accessibilityLabel(alreadySaved ? "Already saved, tap to save again" : "Save location to favorites")
-
-            Button {
-                onUIInteraction()
-                copyFeedbackTask?.cancel()
-                store.copyCoordinates(coord)
-                copiedRecently = true
-                copyFeedbackTask = Task {
-                    try? await Task.sleep(for: .seconds(1.8))
-                    guard !Task.isCancelled else { return }
-                    copiedRecently = false
+                Button {
+                    onUIInteraction()
+                    onClearSelection()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, height: 34)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                        .contentShape(Circle())
                 }
-            } label: {
-                Image(systemName: copiedRecently ? "checkmark" : "doc.on.doc")
-                    .frame(minWidth: 32, minHeight: 30)
-                    .contentShape(Rectangle())
+                .buttonStyle(PinLockPressButtonStyle())
+                .accessibilityLabel("Dismiss selected pin")
+                .accessibilityHint("Clears the selected pin and collapses this panel")
             }
-            .buttonStyle(.bordered)
-            .tint(copiedRecently ? .green : .secondary)
-            .controlSize(.small)
-            .accessibilityLabel(copiedRecently ? "Coordinates copied" : "Copy coordinates")
+
+            HStack(spacing: PinLockDesign.Spacing.xSmall) {
+                Button {
+                    onUIInteraction()
+                    onRequestSaveFavorite()
+                } label: {
+                    Label(alreadySaved ? "Saved" : "Save Place", systemImage: alreadySaved ? "star.fill" : "star")
+                        .frame(minHeight: 28)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.bordered)
+                .tint(alreadySaved ? .yellow : .blue)
+                .controlSize(.small)
+                .accessibilityLabel(alreadySaved ? "Already saved, tap to save again" : "Save location to favorites")
+
+                Button {
+                    onUIInteraction()
+                    copyFeedbackTask?.cancel()
+                    store.copyCoordinates(coord)
+                    copiedRecently = true
+                    copyFeedbackTask = Task {
+                        try? await Task.sleep(for: .seconds(1.8))
+                        guard !Task.isCancelled else { return }
+                        copiedRecently = false
+                    }
+                } label: {
+                    Label(copiedRecently ? "Copied" : "Copy Coords", systemImage: copiedRecently ? "checkmark" : "doc.on.doc")
+                        .frame(minHeight: 28)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.bordered)
+                .tint(copiedRecently ? .green : .secondary)
+                .controlSize(.small)
+                .accessibilityLabel(copiedRecently ? "Coordinates copied" : "Copy coordinates")
+
+                Spacer(minLength: 0)
+            }
         }
     }
 
@@ -228,15 +244,18 @@ struct BottomActionCard: View {
                     Text("2-Step Setup Needed")
                         .font(.subheadline.bold())
                         .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("Import your pairing file & turn \(store.vpnAppChoice.shortName) ON to enable locking.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Spacer(minLength: PinLockDesign.Spacing.xSmall)
                 Text("Start Setup")
                     .font(.subheadline.bold())
                     .foregroundStyle(.blue)
+                    .fixedSize()
             }
             .padding(PinLockDesign.Spacing.small)
             .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: PinLockDesign.Radius.control))
@@ -252,6 +271,7 @@ struct BottomActionCard: View {
             Text(store.friendlyErrorAdvice)
                 .font(.footnote)
                 .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Settings") {
                 onUIInteraction()
@@ -259,6 +279,7 @@ struct BottomActionCard: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .fixedSize()
         }
         .padding(PinLockDesign.Spacing.small)
         .background(.red.opacity(0.12), in: RoundedRectangle(cornerRadius: PinLockDesign.Radius.control))
@@ -272,6 +293,7 @@ struct BottomActionCard: View {
             Text("Tunnel interrupted — retrying connection…")
                 .font(.footnote)
                 .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .padding(PinLockDesign.Spacing.small)
@@ -285,6 +307,7 @@ struct BottomActionCard: View {
             Text(store.realFixRecoveryMessage)
                 .font(.footnote)
                 .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Refresh") {
                 onUIInteraction()
@@ -292,6 +315,7 @@ struct BottomActionCard: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .fixedSize()
         }
         .padding(PinLockDesign.Spacing.small)
         .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: PinLockDesign.Radius.control))
@@ -313,7 +337,8 @@ struct BottomActionCard: View {
                 )
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "info.circle")
                     .font(.caption)
@@ -374,6 +399,8 @@ struct BottomActionCard: View {
                 Image(systemName: icon)
             }
             Text(title)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .font(.headline)
         .frame(maxWidth: .infinity, minHeight: 36)
@@ -400,6 +427,8 @@ struct BottomActionCard: View {
     private var resetActionButton: some View {
         let label = Label("Reset", systemImage: "location.slash.fill")
             .font(.headline)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .frame(minHeight: 36)
         let isResetting = store.status.state == "resetting"
         let resetAction = {

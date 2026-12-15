@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum PinLockDesign {
     enum Spacing {
@@ -27,21 +28,38 @@ enum PinLockDesign {
 
 private struct GlassSurfaceModifier: ViewModifier {
     let cornerRadius: CGFloat
+    let isInteractive: Bool
+    let shieldTaps: Bool
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius)
-        let shielded = content
-            .background {
-                Color.clear
-                    .contentShape(shape)
-                    .onTapGesture {}
-            }
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let surfaced = content.contentShape(shape)
 
+        Group {
+            if shieldTaps {
+                surfaced.background {
+                    Color.clear
+                        .contentShape(shape)
+                        .onTapGesture {}
+                }
+            } else {
+                surfaced
+            }
+        }
+        .modifier(GlassSurfaceVisualModifier(shape: shape, isInteractive: isInteractive))
+    }
+}
+
+private struct GlassSurfaceVisualModifier: ViewModifier {
+    let shape: RoundedRectangle
+    let isInteractive: Bool
+
+    func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            shielded
-                .glassEffect(.regular, in: shape)
+            content
+                .glassEffect(isInteractive ? .regular.interactive() : .regular, in: shape)
         } else {
-            shielded
+            content
                 .background(.ultraThinMaterial, in: shape)
                 .overlay {
                     shape
@@ -121,9 +139,93 @@ struct PinLockCircleIconButton: View {
     }
 }
 
+struct VpnSharePayload: Identifiable, Equatable {
+    let id = UUID()
+    let url: URL
+    let choice: VpnAppChoice
+}
+
+private struct ActivitySharePresenter: UIViewControllerRepresentable {
+    @Binding var payload: VpnSharePayload?
+    let onComplete: (VpnSharePayload, Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = .clear
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
+        context.coordinator.parent = self
+        guard let item = payload,
+              context.coordinator.presentedID != item.id,
+              uiViewController.view.window != nil,
+              uiViewController.presentedViewController == nil
+        else { return }
+
+        context.coordinator.presentedID = item.id
+        let activity = UIActivityViewController(activityItems: [item.url], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = uiViewController.view
+            popover.sourceRect = CGRect(
+                x: uiViewController.view.bounds.midX,
+                y: uiViewController.view.bounds.midY,
+                width: 1,
+                height: 1
+            )
+            popover.permittedArrowDirections = []
+        }
+        let coordinator = context.coordinator
+        activity.completionWithItemsHandler = { [weak coordinator] activityType, completed, _, _ in
+            let didShare = completed || activityType != nil
+            DispatchQueue.main.async {
+                guard let coordinator else { return }
+                coordinator.presentedID = nil
+                coordinator.parent.payload = nil
+                coordinator.parent.onComplete(item, didShare)
+            }
+        }
+        DispatchQueue.main.async {
+            guard uiViewController.presentedViewController == nil else { return }
+            uiViewController.present(activity, animated: true)
+        }
+    }
+
+    final class Coordinator {
+        var parent: ActivitySharePresenter
+        var presentedID: UUID?
+
+        init(parent: ActivitySharePresenter) {
+            self.parent = parent
+        }
+    }
+}
+
 extension View {
-    func pinLockGlassSurface(cornerRadius: CGFloat = PinLockDesign.Radius.card) -> some View {
-        modifier(GlassSurfaceModifier(cornerRadius: cornerRadius))
+    func pinLockGlassSurface(
+        cornerRadius: CGFloat = PinLockDesign.Radius.card,
+        interactive: Bool = false,
+        shieldTaps: Bool = true
+    ) -> some View {
+        modifier(
+            GlassSurfaceModifier(
+                cornerRadius: cornerRadius,
+                isInteractive: interactive,
+                shieldTaps: shieldTaps
+            )
+        )
+    }
+
+    func pinLockSharePresenter(
+        payload: Binding<VpnSharePayload?>,
+        onComplete: @escaping (VpnSharePayload, Bool) -> Void
+    ) -> some View {
+        background(ActivitySharePresenter(payload: payload, onComplete: onComplete))
     }
 
     func pinLockGlassCapsule(interactive: Bool = false) -> some View {

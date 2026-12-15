@@ -35,6 +35,8 @@ struct MapPinView: View {
             Text(label)
                 .font(.caption.bold())
                 .foregroundStyle(.primary)
+                .lineLimit(1)
+                .frame(maxWidth: 180)
                 .padding(.horizontal, PinLockDesign.Spacing.xSmall)
                 .padding(.vertical, 3)
                 .pinLockGlassCapsule()

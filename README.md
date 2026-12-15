@@ -106,7 +106,7 @@ Wait until you see **`ALL DONE!`** before pressing **Enter** and unplugging the 
    - If the Quick Setup screen appears, **Step 1 (Add Pairing File)** should already show a green **Paired ✓** badge!
 2. **Send the Clash Mi profile (Recommended — or pick WireGuard):**
    - **With Clash Mi (Recommended):**
-     1. In **Step 2**, keep **Clash Mi** selected and tap **Send Config to Clash Mi** (or **Copy YAML Instead**).
+     1. In **Step 2**, keep **Clash Mi** selected and tap **Send Config to Clash Mi** *(Step 2 turns green once sent)*.
      2. Pick **Clash Mi** in the Share Sheet (or save `PinLock-ClashMi.yaml` to Files and import via **Clash Mi → Profiles → `+` → Import**).
      3. When asked how to apply overrides/overwrite, pick **No Overwrite** (or disable profile overwrite in Clash Mi settings) so Clash Mi keeps the `tun.loopback-address` rules intact.
      4. Select the **`PinLock`** profile and flip the main switch in **Clash Mi** to **ON** (tap **Allow** if iOS asks permission to add VPN configurations, then enter your passcode).
@@ -126,8 +126,8 @@ Wait until you see **`ALL DONE!`** before pressing **Enter** and unplugging the 
 2. Open **PinLock**—the map opens centered near your current location. You can:
    - **Tap once** anywhere on the map to place a pin *(quick double-tap or one-finger drag-zoom safely zooms the map without accidentally dropping a pin)*.
    - **Search** at the top with live autocomplete suggestions.
-   - Use the **floating buttons on the right** to switch **Map Style (Standard / Hybrid / Satellite)**, **Jump to Locked Pin**, or **Recenter** on your live/current GPS.
-   - Tap **`#`** to enter or paste coordinates, or **`★`** for **Saved Places**.
+   - Use the **floating buttons on the right** to open the **Map Type menu** (`Standard`, `Hybrid`, or `Satellite`), **Jump to Locked Pin**, or **Recenter** on your live/current GPS.
+   - Tap **`×`** on a selected pin card to dismiss the temporary pin and collapse the bottom bar, or tap **`★`** for **Saved Places**.
 3. Tap **Lock Location Here**.
 4. Wait 1–3 seconds for the green **Location Locked** pill + toast notification.
 5. Verify in **Apple Maps** or **Google Maps**, then **unplug USB (if connected), switch apps, or lock your screen**—your location stays pinned until you tap **Reset**!
@@ -137,7 +137,7 @@ Wait until you see **`ALL DONE!`** before pressing **Enter** and unplugging the 
 - **How offline mode actually works in Clash Mi:**
   - **Same iPhone boot session (already mounted):** As long as you have locked once since turning on/restarting your iPhone (or mounted the Developer Disk Image on Wi-Fi/cellular), you can turn **Clash Mi ON**, lock new pins, move pins, and tap **Reset** completely offline — in **SOS / no service**, **Airplane Mode**, **subways**, **cellular data**, and standard Wi-Fi!
   - **One-time check after a full iPhone reboot:** If you **restart/reboot** your iPhone, Apple requires brief internet once (Wi-Fi or cellular) to verify the Developer Disk Image ticket with Apple TSS (`gs.apple.com`) before iOS allows simulated locations on that boot. Pre-caching the ~70 MB Developer Image in Settings avoids re-downloading 70 MB from GitHub during that step.
-  - **Map search offline:** Searching places by street name requires internet, while **Saved Places (`★`)**, **Coordinates (`#`)**, and tapping the map work without signal.
+  - **Map search offline:** Searching places by street name requires internet, while **Saved Places (`★`)** and tapping the map work without signal.
 - **If you choose WireGuard instead:** Official **WireGuard** refuses to activate from **OFF → ON** during SOS / Airplane Mode (`"Please ensure that you are connected to the Internet"`) and often drops/times out on **cellular data** or restricted Wi-Fi. Switch to **Clash Mi** in PinLock Setup or Settings for offline & cellular reliability.
 - **School / Corporate Wi-Fi (`198.19.0.1`):** Restricted networks sometimes collide with `10.x.x.x` addresses. Open **PinLock → Settings → Advanced & Diagnostics**, switch **Tunnel Subnet** to **School / Enterprise Safe (`198.19.0.1`)**, then re-export `PinLock-ClashMi.yaml` to Clash Mi with **No Overwrite** (or delete the old WireGuard tunnel and re-send `PinLock.conf`). *(PinLock uses `198.19.0.1` instead of `198.18.0.1` to stay clear of Clash Mi's default `198.18.0.1/16` Fake-IP range.)*
 - **What WILL reset your location:**

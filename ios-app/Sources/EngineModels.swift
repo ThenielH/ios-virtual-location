@@ -27,13 +27,19 @@ enum VpnAppChoice: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum MapStyleChoice: Int, CaseIterable, Sendable {
+enum MapStyleChoice: Int, CaseIterable, Identifiable, Sendable {
     case standard
     case hybrid
     case imagery
 
-    var next: MapStyleChoice {
-        MapStyleChoice(rawValue: (rawValue + 1) % Self.allCases.count) ?? .standard
+    var id: Int { rawValue }
+
+    var menuTitle: String {
+        switch self {
+        case .standard: return "Standard"
+        case .hybrid: return "Hybrid"
+        case .imagery: return "Satellite"
+        }
     }
 
     var title: String {
@@ -190,10 +196,14 @@ struct ToastMessage: Identifiable, Equatable, Sendable {
     }
 }
 
+struct PairingFeedback: Equatable, Sendable {
+    let message: String
+    let isError: Bool
+}
+
 enum ActiveSheet: String, Identifiable {
     case settings
     case favorites
-    case coordinates
     case onboarding
     case disclaimers
 

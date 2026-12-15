@@ -122,6 +122,7 @@ struct DisclaimersSheetView: View {
                 Text(item.title)
                     .font(.subheadline.bold())
                     .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(item.shortSummary)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -146,6 +147,8 @@ struct DisclaimersSheetView: View {
                 } label: {
                     Text("Don't Show Again")
                         .font(.subheadline.bold())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.bordered)
@@ -157,6 +160,8 @@ struct DisclaimersSheetView: View {
                 } label: {
                     Text("Got It")
                         .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)

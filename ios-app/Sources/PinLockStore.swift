@@ -25,6 +25,8 @@ final class PinLockStore {
     var hideStartupDisclaimers: Bool
     var hasDismissedDisclaimersThisLaunch = false
     var vpnAppChoice: VpnAppChoice = .clashMi
+    var sentVpnConfigs: Set<String> = []
+    var lastPairingFeedback: PairingFeedback?
 
     var isWaitingForRealFix = false
     var realLocationAccuracy: CLLocationAccuracy?
@@ -44,6 +46,7 @@ final class PinLockStore {
     @ObservationIgnored private let onboardingKey = "pinlock.hasSeenOnboarding.v1"
     @ObservationIgnored private let hideDisclaimersKey = "pinlock.hideStartupDisclaimers.v1"
     @ObservationIgnored private let vpnAppChoiceKey = "pinlock.vpnAppChoice.v1"
+    @ObservationIgnored private let sentVpnConfigsKey = "pinlock.sentVpnConfigs.v1"
     @ObservationIgnored private var lastResetAt: Date = .distantPast
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private var geocodeTask: Task<Void, Never>?
@@ -54,6 +57,7 @@ final class PinLockStore {
     init() {
         hasSeenOnboarding = UserDefaults.standard.bool(forKey: onboardingKey)
         hideStartupDisclaimers = UserDefaults.standard.bool(forKey: hideDisclaimersKey)
+        sentVpnConfigs = Set(UserDefaults.standard.stringArray(forKey: sentVpnConfigsKey) ?? [])
         UserDefaults.standard.removeObject(forKey: "pinlock.lastRealLocation.v1")
 
         let docsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
@@ -106,6 +110,10 @@ final class PinLockStore {
         status.pairing_mode == "remote_pairing"
     }
 
+    var hasSentCurrentVpnConfig: Bool {
+        sentVpnConfigs.contains(vpnAppChoice.rawValue) || isLocked
+    }
+
     var needsSetupAttention: Bool {
         !isReadyToLock || locationAuthStatus == .denied || locationAuthStatus == .restricted
     }
@@ -153,7 +161,7 @@ final class PinLockStore {
             let suffix = status.reconnect_attempt > 1 ? " (try \(status.reconnect_attempt))" : ""
             return "Restoring pin automatically\(suffix)…"
         case "pairing":
-            return "Check iOS prompt and tap Allow"
+            return "Waiting for iOS prompt (up to 12s)…"
         case "resetting":
             return "Returning to real GPS (~2s)…"
         case "error":
@@ -171,6 +179,13 @@ final class PinLockStore {
 
     var friendlyErrorAdvice: String {
         let raw = status.message.lowercased()
+        if raw.contains("self-pairing")
+            || raw.contains("no ios prompt")
+            || raw.contains("on-device pairing")
+            || raw.contains("rejected on-device")
+        {
+            return "On-device pairing timed out or is blocked on iOS 26/27. Use 1-click USB PinLock-Setup on your computer and import PinLock.rppairing instead."
+        }
         if raw.contains("timed out")
             || raw.contains("refused")
             || raw.contains("10.7.0.1")
@@ -213,6 +228,20 @@ final class PinLockStore {
     func markOnboardingSeen() {
         hasSeenOnboarding = true
         UserDefaults.standard.set(true, forKey: onboardingKey)
+    }
+
+    func markVpnConfigSent(for choice: VpnAppChoice, showToastMessage: Bool = true) {
+        sentVpnConfigs.insert(choice.rawValue)
+        UserDefaults.standard.set(Array(sentVpnConfigs), forKey: sentVpnConfigsKey)
+        if showToastMessage {
+            successHaptic += 1
+            showToast(
+                "Config Sent to \(choice.shortName)",
+                subtitle: "Switch PinLock ON inside \(choice.shortName)",
+                icon: "checkmark.circle.fill",
+                style: .success
+            )
+        }
     }
 
     func dismissDisclaimersForThisLaunch() {
@@ -311,6 +340,10 @@ final class PinLockStore {
             keepAlive.setKeepAliveActive(keepAliveStates.contains(decoded.state))
 
             if prevState != "locked" && decoded.state == "locked" {
+                if !sentVpnConfigs.contains(vpnAppChoice.rawValue) {
+                    sentVpnConfigs.insert(vpnAppChoice.rawValue)
+                    UserDefaults.standard.set(Array(sentVpnConfigs), forKey: sentVpnConfigsKey)
+                }
                 successHaptic += 1
                 let label = selectedPlaceName ?? String(
                     format: "%.4f, %.4f",
@@ -318,12 +351,20 @@ final class PinLockStore {
                     decoded.locked_lng ?? 0
                 )
                 showToast("Location Locked", subtitle: label, icon: "lock.fill", style: .success)
+            } else if prevState == "pairing" && decoded.state != "pairing" {
+                let lowered = decoded.message.lowercased()
+                if decoded.state == "error" || (decoded.state == "idle" && lowered.contains("failed")) {
+                    lastPairingFeedback = PairingFeedback(message: decoded.message, isError: true)
+                    errorHaptic += 1
+                    showToast("On-Device Pairing Failed", subtitle: friendlyErrorAdvice, icon: "exclamationmark.triangle.fill", style: .error)
+                } else if decoded.state == "idle" && decoded.pairing_mode == "remote_pairing" {
+                    lastPairingFeedback = PairingFeedback(message: "On-device Remote Pairing saved and ready!", isError: false)
+                    successHaptic += 1
+                    showToast("iPhone Paired", subtitle: "Ready to lock locations", icon: "checkmark.seal.fill", style: .success)
+                }
             } else if prevState != "error" && decoded.state == "error" {
                 errorHaptic += 1
                 showToast("Connection Needs Attention", subtitle: friendlyErrorAdvice, icon: "exclamationmark.triangle.fill", style: .error)
-            } else if prevState == "pairing" && decoded.state == "idle" && decoded.pairing_mode == "remote_pairing" {
-                successHaptic += 1
-                showToast("iPhone Paired", subtitle: "Ready to lock locations", icon: "checkmark.seal.fill", style: .success)
             } else if ["resetting", "locked", "reconnecting", "error", "connecting", "starting_vpn", "mounting_ddi"].contains(prevState)
                 && decoded.state == "idle"
             {
@@ -618,11 +659,14 @@ final class PinLockStore {
 
     func pairOnDevice() {
         selectionHaptic += 1
+        lastPairingFeedback = nil
         let rc = pinlock_pair_on_device()
         refreshNow()
         if rc == 0 {
-            showToast("Pairing Started…", subtitle: "Tap Allow if iOS asks permission", icon: "link.badge.plus", style: .info)
+            showToast("Pairing Started…", subtitle: "Waiting for iOS prompt (times out in 12s)", icon: "link.badge.plus", style: .info)
         } else {
+            let msg = "Could not start on-device pairing — ensure \(vpnAppChoice.shortName) is ON."
+            lastPairingFeedback = PairingFeedback(message: msg, isError: true)
             errorHaptic += 1
             showToast("Could Not Start Pairing", subtitle: "Make sure \(vpnAppChoice.shortName) is turned ON", icon: "xmark.circle.fill", style: .error)
         }

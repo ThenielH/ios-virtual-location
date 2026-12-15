@@ -27,6 +27,8 @@ private struct ToastButtonStyle: ButtonStyle {
     let accentColor: Color
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PinLockDesign.Radius.control, style: .continuous)
+
         HStack(spacing: PinLockDesign.Spacing.small) {
             Image(systemName: toast.icon)
                 .font(.headline)
@@ -38,11 +40,16 @@ private struct ToastButtonStyle: ButtonStyle {
                 Text(toast.title)
                     .font(.subheadline.bold())
                     .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                 if let subtitle = toast.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                 }
             }
 
@@ -55,8 +62,8 @@ private struct ToastButtonStyle: ButtonStyle {
         .padding(.horizontal, PinLockDesign.Spacing.medium)
         .padding(.vertical, PinLockDesign.Spacing.small)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Capsule())
-        .pinLockGlassCapsule(interactive: true)
+        .contentShape(shape)
+        .pinLockGlassSurface(cornerRadius: PinLockDesign.Radius.control, interactive: true, shieldTaps: false)
         .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
         .animation(PinLockDesign.snappyAnimation, value: configuration.isPressed)
     }

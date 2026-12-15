@@ -33,6 +33,7 @@ const RP_PAIRING_FILENAME: &str = "rp_pairing.plist";
 const CONFIG_FILENAME: &str = "pinlock_config.json";
 const LOCKDOWN_PORT: u16 = 62078;
 const DEFAULT_RP_PORT: u16 = 49152;
+const ON_DEVICE_PAIR_TIMEOUT_SECS: u64 = 12;
 const DTSERVICEHUB_SERVICE: &str = "com.apple.instruments.dtservicehub";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -323,10 +324,24 @@ impl PinLockEngine {
     }
 
     pub fn pair_on_device(&self) -> Result<(), String> {
+        if let Ok(guard) = self.shared.lock() {
+            if guard.state == "pairing" {
+                return Ok(());
+            }
+        }
+
         let data_dir = self.data_dir.clone();
         let wg_keys = self.wg_keys.clone();
         let wg_handle = self.wg_handle.clone();
         let shared = self.shared.clone();
+
+        update_status(
+            &shared,
+            "pairing",
+            "Starting on-device Remote Pairing...",
+            None,
+            None,
+        );
 
         self.rt.spawn(async move {
             let cfg = current_config(&shared);
@@ -338,20 +353,31 @@ impl PinLockEngine {
                 &shared,
                 "pairing",
                 format!(
-                    "Pairing on {}:{} (tap Allow if prompted)...",
+                    "Pairing on {}:{} (waiting up to {ON_DEVICE_PAIR_TIMEOUT_SECS}s)...",
                     cfg.device_ip, cfg.rp_port
                 ),
                 None,
                 None,
             );
 
-            match pair_remote_on_device(data_dir, cfg).await {
+            match pair_remote_on_device(data_dir.clone(), cfg).await {
                 Ok(()) => {
                     update_status(&shared, "idle", "Remote Pairing saved and ready!", None, None);
                 }
                 Err(e) => {
                     log_info(format!("On-device Remote Pairing failed: {e}"));
-                    update_status(&shared, "error", format!("Pairing failed: {e}"), None, None);
+                    let target_state = if data_dir.join(RP_PAIRING_FILENAME).exists() {
+                        "idle"
+                    } else {
+                        "error"
+                    };
+                    update_status(
+                        &shared,
+                        target_state,
+                        format!("On-device pairing failed: {e}"),
+                        None,
+                        None,
+                    );
                 }
             }
         });
@@ -506,6 +532,19 @@ impl PinLockEngine {
 }
 
 async fn pair_remote_on_device(data_dir: PathBuf, cfg: PersistedConfig) -> Result<(), String> {
+    pair_remote_with_timeout(
+        data_dir,
+        cfg,
+        Duration::from_secs(ON_DEVICE_PAIR_TIMEOUT_SECS),
+    )
+    .await
+}
+
+async fn pair_remote_with_timeout(
+    data_dir: PathBuf,
+    cfg: PersistedConfig,
+    pair_timeout: Duration,
+) -> Result<(), String> {
     let addr = format!("{}:{}", cfg.device_ip, cfg.rp_port);
     log_info(format!("Connecting to remotepairingd at {addr}..."));
     let stream = timeout(Duration::from_secs(6), TcpStream::connect(&addr))
@@ -517,10 +556,25 @@ async fn pair_remote_on_device(data_dir: PathBuf, cfg: PersistedConfig) -> Resul
     let mut client = RemotePairingClient::new(RpPairingSocket::new(stream), "PinLock");
     let mut rp_file = RpPairingFile::generate("PinLock");
 
-    client
-        .pair(&mut rp_file, || async { "000000".to_string() })
-        .await
-        .map_err(|e| format!("{e:?}"))?;
+    match timeout(
+        pair_timeout,
+        client.pair(&mut rp_file, || async { "000000".to_string() }),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            return Err(format!(
+                "iOS rejected on-device pairing ({e:?}). On iOS 26/27, use 1-click USB PinLock-Setup on your computer instead."
+            ));
+        }
+        Err(_) => {
+            return Err(format!(
+                "Timed out after {}s with no iOS prompt — iOS 26/27 usually blocks self-pairing over loopback. Use 1-click USB PinLock-Setup on your computer instead.",
+                ON_DEVICE_PAIR_TIMEOUT_SECS
+            ));
+        }
+    }
 
     rp_file
         .write_to_file(data_dir.join(RP_PAIRING_FILENAME))
@@ -1647,5 +1701,51 @@ mod tests {
         assert!(!cfg.use_internal_wg);
         assert_eq!(cfg.device_ip, "10.7.0.1");
         assert_eq!(cfg.rp_port, DEFAULT_RP_PORT);
+    }
+
+    #[test]
+    fn on_device_pairing_times_out_cleanly_without_overwriting_existing_file() {
+        let rt = Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build test runtime");
+        let temp_dir = std::env::temp_dir().join(format!("pinlock-pair-test-{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).expect("create temp test dir");
+        let existing_path = temp_dir.join(RP_PAIRING_FILENAME);
+        std::fs::write(&existing_path, b"existing-pairing").expect("seed existing pairing");
+
+        let err = rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind silent mock server");
+            let port = listener.local_addr().expect("listener addr").port();
+            let server_task = tokio::spawn(async move {
+                let (_sock, _) = listener.accept().await.expect("accept connection");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            });
+
+            let cfg = PersistedConfig {
+                device_ip: "127.0.0.1".to_string(),
+                use_internal_wg: false,
+                rp_port: port,
+            };
+            let res = pair_remote_with_timeout(
+                temp_dir.clone(),
+                cfg,
+                Duration::from_millis(150),
+            )
+            .await;
+            server_task.abort();
+            res
+        });
+
+        let msg = err.expect_err("silent peer should time out instead of hanging");
+        assert!(msg.contains("Timed out"), "msg={msg}");
+        assert!(msg.contains("PinLock-Setup"), "msg={msg}");
+        assert_eq!(
+            std::fs::read(&existing_path).expect("read existing pairing"),
+            b"existing-pairing"
+        );
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
