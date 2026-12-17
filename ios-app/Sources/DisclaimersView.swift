@@ -21,9 +21,9 @@ struct PinLockDisclaimer: Identifiable, Sendable {
             id: "vpn_choice_and_offline",
             icon: "bolt.horizontal.circle.fill",
             tint: .indigo,
-            title: "Clash Mi (Offline) vs. WireGuard (Wi-Fi)",
-            shortSummary: "Clash Mi (recommended) activates offline in SOS/Airplane Mode and works on cellular once mounted after a reboot. WireGuard refuses to start during SOS and often fails on cellular.",
-            detailedDescription: "Clash Mi uses a native on-device Mihomo TUN loopback (loopback-address), so it handles 10.7.0.1 / 198.19.0.1 reflection directly inside Clash Mi without any remote server or in-app UDP listener. Two key notes for Clash Mi: (1) choose No Overwrite when importing PinLock-ClashMi.yaml so Clash Mi keeps the loopback rules, and (2) after a full iPhone restart, brief internet is still needed once so iOS can verify and mount Apple's Developer Disk Image — after that single boot mount, Clash Mi works offline in SOS, Airplane Mode, subways, and on cellular. Official WireGuard refuses to switch ON with no internet and often drops on cellular or restricted Wi-Fi."
+            title: "Clash Mi, Wi-Fi & Cellular Workaround",
+            shortSummary: "Clash Mi works on Wi-Fi and in Airplane Mode/SOS after one post-reboot mount. On cellular-only, flip Airplane Mode ON for 3s to lock/reset.",
+            detailedDescription: "Clash Mi uses a native on-device Mihomo TUN loopback (loopback-address), so unlike WireGuard it activates offline without internet. Key behaviors to know: (1) Import PinLock-ClashMi.yaml with No Overwrite. (2) After a full iPhone reboot, brief internet is needed once so iOS can verify Apple's Developer Disk Image. (3) Cellular-only iOS restriction: when Wi-Fi is OFF and only cellular is active, iOS refuses port 49152 (os error 61) — simply flip Airplane Mode ON for ~3 seconds, tap Lock/Move/Reset in PinLock, then turn Airplane Mode OFF."
         ),
         PinLockDisclaimer(
             id: "no_jump_protection",

@@ -332,7 +332,7 @@ struct BottomActionCard: View {
                     .foregroundStyle(.green)
                 Text(
                     store.vpnAppChoice == .clashMi
-                        ? "Keep PinLock open & Clash Mi ON · Works offline & on cellular"
+                        ? "Keep PinLock open & Clash Mi ON · On cellular-only, flip Airplane Mode ON for 3s to lock/reset"
                         : "Keep PinLock open & WireGuard ON · Switch to Clash Mi for offline"
                 )
                     .font(.caption)

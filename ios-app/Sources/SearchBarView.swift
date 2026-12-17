@@ -13,6 +13,7 @@ struct SearchBarView: View {
     let onSubmitSearch: () -> Void
     let onSelectSuggestion: (MKLocalSearchCompletion) -> Void
     let onSelectResult: (MKMapItem) -> Void
+    let onClearQueryText: () -> Void
     let onClearSearch: () -> Void
     let onOpenSavedPlaces: () -> Void
     var isSearchFocused: FocusState<Bool>.Binding
@@ -44,12 +45,7 @@ struct SearchBarView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else if !query.isEmpty {
-                        Button {
-                            query = ""
-                            results = []
-                            suggestions = []
-                            hasSearchedWithNoResults = false
-                        } label: {
+                        Button(action: onClearQueryText) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
                                 .frame(width: 32, height: 32)

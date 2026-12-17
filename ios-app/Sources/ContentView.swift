@@ -314,6 +314,10 @@ struct ContentView: View {
                     registerUIInteraction()
                     selectSearchResult(item)
                 },
+                onClearQueryText: {
+                    registerUIInteraction()
+                    clearSearchQueryText()
+                },
                 onClearSearch: {
                     registerUIInteraction()
                     clearSearch()
@@ -633,6 +637,8 @@ struct ContentView: View {
     }
 
     private func commitMapTap(_ coord: CLLocationCoordinate2D) {
+        searchTask?.cancel()
+        isSearching = false
         hasCenteredInitially = true
         selectedCoord = coord
         searchResults = []
@@ -675,13 +681,15 @@ struct ContentView: View {
     }
 
     private func selectSuggestion(_ completion: MKLocalSearchCompletion) {
+        searchTask?.cancel()
         isSearching = true
         hasSearchedWithNoResults = false
         searchCompleter.suggestions = []
         isSearchFocused = false
         dismissKeyboard()
-        Task { @MainActor in
+        searchTask = Task { @MainActor in
             let resolved = await searchCompleter.resolve(completion)
+            guard !Task.isCancelled else { return }
             isSearching = false
             if let item = resolved {
                 selectSearchResult(item)
@@ -693,6 +701,8 @@ struct ContentView: View {
     }
 
     private func selectSearchResult(_ item: MKMapItem) {
+        searchTask?.cancel()
+        isSearching = false
         let coord = item.placemark.coordinate
         let name = item.name ?? "Selected Place"
         movePinAndCamera(to: coord, placeName: name)
@@ -705,7 +715,19 @@ struct ContentView: View {
         dismissKeyboard()
     }
 
+    private func clearSearchQueryText() {
+        searchTask?.cancel()
+        isSearching = false
+        searchQuery = ""
+        searchResults = []
+        searchCompleter.clear()
+        hasSearchedWithNoResults = false
+        store.selectionHaptic += 1
+    }
+
     private func clearSearch() {
+        searchTask?.cancel()
+        isSearching = false
         searchQuery = ""
         searchResults = []
         searchCompleter.clear()

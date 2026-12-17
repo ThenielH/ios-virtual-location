@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -268,14 +268,11 @@ impl PinLockEngine {
     }
 
     pub fn set_config(&self, device_ip: &str, use_internal_wg: bool) -> Result<(), String> {
-        let trimmed = device_ip.trim();
-        trimmed
-            .parse::<IpAddr>()
-            .map_err(|e| format!("invalid IP address '{trimmed}': {e}"))?;
+        let trimmed = validate_tunnel_ipv4(device_ip)?;
 
         let mut updated = current_config(&self.shared);
         let ip_changed = updated.device_ip != trimmed;
-        updated.device_ip = trimmed.to_string();
+        updated.device_ip = trimmed.clone();
         updated.use_internal_wg = use_internal_wg;
         save_config(&self.data_dir, &updated)?;
 
@@ -286,7 +283,7 @@ impl PinLockEngine {
         let keys = self.wg_keys.clone();
         let wg_handle = self.wg_handle.clone();
         let shared = self.shared.clone();
-        let new_ip = trimmed.to_string();
+        let new_ip = trimmed.clone();
         self.rt.spawn(async move {
             if use_internal_wg {
                 if ip_changed {
@@ -327,6 +324,9 @@ impl PinLockEngine {
         if let Ok(guard) = self.shared.lock() {
             if guard.state == "pairing" {
                 return Ok(());
+            }
+            if guard.state != "idle" && guard.state != "error" {
+                return Err("Reset your active location lock before running on-device pairing.".to_string());
             }
         }
 
@@ -697,6 +697,30 @@ pub fn validate_coordinates(lat: f64, lng: f64) -> Result<(f64, f64), String> {
     Ok((clean_lat, clean_lng))
 }
 
+pub fn validate_tunnel_ipv4(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let ip: Ipv4Addr = trimmed
+        .parse()
+        .map_err(|_| format!("invalid IPv4 address '{trimmed}' (use e.g. 10.7.0.1 or 198.19.0.1)"))?;
+    if ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+    {
+        return Err(format!(
+            "reserved IPv4 address '{trimmed}' cannot be used as tunnel device IP"
+        ));
+    }
+    let octets = ip.octets();
+    if octets[3] == 0 || octets[3] == 255 {
+        return Err(format!(
+            "network/broadcast address '{trimmed}' cannot be used as tunnel device IP"
+        ));
+    }
+    Ok(ip.to_string())
+}
+
 pub fn haversine_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     const EARTH_RADIUS_KM: f64 = 6371.0;
     let d_lat = (lat2 - lat1).to_radians();
@@ -734,13 +758,12 @@ async fn perform_one_shot_reset(
         }
         Ok(Err(e)) => {
             log_info(format!("One-shot clear failed: {e}"));
-            update_status(
-                &shared,
-                "idle",
-                "Stopped PinLock — if GPS looks stuck, turn Clash Mi (or WireGuard) ON and tap Force Reset GPS in Settings",
-                None,
-                None,
-            );
+            let msg = if e.to_lowercase().contains("refused") || e.contains("os error 61") {
+                "Stopped PinLock — on cellular-only, flip Airplane Mode ON for 3s and tap Force Reset GPS in Settings, then turn Airplane Mode OFF"
+            } else {
+                "Stopped PinLock — if GPS looks stuck, turn Clash Mi (or WireGuard) ON and tap Force Reset GPS in Settings"
+            };
+            update_status(&shared, "idle", msg, None, None);
         }
         Err(_) => {
             log_info("One-shot clear timed out after 15s");
@@ -929,10 +952,13 @@ async fn supervisor_loop(
                             consecutive_failures,
                         );
                     } else {
-                        let hint = if err.contains("Timed out")
-                            || err.contains("refused")
-                            || err.contains(&cfg.device_ip)
+                        let hint = if err.to_lowercase().contains("refused")
+                            || err.contains("os error 61")
                         {
+                            format!(
+                                "{err} — on cellular-only, flip Airplane Mode ON for 3s, tap Retry/Reset, then turn Airplane Mode OFF (with Clash Mi ON)"
+                            )
+                        } else if err.contains("Timed out") || err.contains(&cfg.device_ip) {
                             if cfg.use_internal_wg {
                                 format!("{err} — ensure WireGuard is ON and connected to standard Wi-Fi (or switch to Clash Mi)")
                             } else {
@@ -1747,5 +1773,31 @@ mod tests {
             b"existing-pairing"
         );
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn validate_tunnel_ipv4_rejects_broken_or_reserved_ips() {
+        assert_eq!(validate_tunnel_ipv4("10.7.0.1"), Ok("10.7.0.1".to_string()));
+        assert_eq!(
+            validate_tunnel_ipv4(" 198.19.0.1 "),
+            Ok("198.19.0.1".to_string())
+        );
+
+        for bad in [
+            "",
+            "not-an-ip",
+            "::1",
+            "0.0.0.0",
+            "127.0.0.1",
+            "255.255.255.255",
+            "224.0.0.1",
+            "10.7.0.0",
+            "10.7.0.255",
+        ] {
+            assert!(
+                validate_tunnel_ipv4(bad).is_err(),
+                "expected '{bad}' to be rejected"
+            );
+        }
     }
 }

@@ -106,12 +106,25 @@ struct AdvancedSettingsView: View {
         return internalWg ? "10.7.0.1" : "custom"
     }
 
-    private func isValidIPv4(_ value: String) -> Bool {
+    private func tunnelIPValidationError(_ value: String) -> String? {
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return false }
-        return parts.allSatisfy { part in
-            !part.isEmpty && part.allSatisfy(\.isNumber) && UInt8(part) != nil
+        guard parts.count == 4 else {
+            return "Invalid IPv4 address. Enter a valid IP like 10.7.0.1 or 198.19.0.1."
         }
+        var octets: [UInt8] = []
+        for part in parts {
+            guard !part.isEmpty, part.allSatisfy(\.isNumber), let num = UInt8(part) else {
+                return "Invalid IPv4 address. Enter a valid IP like 10.7.0.1 or 198.19.0.1."
+            }
+            octets.append(num)
+        }
+        if octets == [0, 0, 0, 0] || octets[0] == 127 || octets[0] >= 224 || octets[3] == 0 || octets[3] == 255 {
+            return "Reserved or broadcast IP (\(value)) cannot be used. Use 10.7.0.1 or 198.19.0.1."
+        }
+        if octets[0] == 198 && octets[1] == 18 {
+            return "198.18.x.x conflicts with Clash Mi's Fake-IP range. Use 198.19.0.1 instead."
+        }
+        return nil
     }
 
     private func applyVpnModeChange(useInternalWG: Bool) {
@@ -239,7 +252,14 @@ struct AdvancedSettingsView: View {
                     }
                 }
             }
-            .disabled(store.status.state == "pairing")
+            .disabled(store.status.state == "pairing" || store.isLockActive)
+
+            if store.isLockActive {
+                Text("Reset your active location lock before running on-device pairing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if store.status.state == "pairing" {
                 HStack(spacing: PinLockDesign.Spacing.xSmall) {
@@ -423,8 +443,8 @@ struct AdvancedSettingsView: View {
                 Button("Save Custom Tunnel IP") {
                     focusedField = nil
                     let trimmed = deviceIPInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard isValidIPv4(trimmed) else {
-                        ipInputError = "Invalid IPv4 address. Enter a valid IP like 10.7.0.1 or 198.19.0.1."
+                    if let err = tunnelIPValidationError(trimmed) {
+                        ipInputError = err
                         store.errorHaptic += 1
                         return
                     }

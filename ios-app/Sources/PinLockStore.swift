@@ -186,6 +186,12 @@ final class PinLockStore {
         {
             return "On-device pairing timed out or is blocked on iOS 26/27. Use 1-click USB PinLock-Setup on your computer and import PinLock.rppairing instead."
         }
+        if raw.contains("connection refused") || raw.contains("os error 61") {
+            if networkLabel == "Cellular" {
+                return "iOS blocks local loopback on cellular-only. Turn Airplane Mode ON for 3s, tap Retry/Reset, then turn Airplane Mode OFF (keep \(vpnAppChoice.shortName) ON)."
+            }
+            return "iOS refused local loopback connection. If you are on cellular-only (Wi-Fi off), flip Airplane Mode ON for 3s while locking/resetting, or confirm \(vpnAppChoice.shortName) is ON."
+        }
         if raw.contains("timed out")
             || raw.contains("refused")
             || raw.contains("10.7.0.1")
@@ -195,7 +201,7 @@ final class PinLockStore {
             || raw.contains("cannot connect")
         {
             if vpnAppChoice == .clashMi {
-                return "Open Clash Mi, make sure the PinLock profile is imported with No Overwrite, and switch it ON. On restricted school Wi-Fi, try 198.19.0.1 in Advanced Settings."
+                return "Open Clash Mi, make sure the PinLock profile is imported with No Overwrite, and switch it ON. On cellular-only, flip Airplane Mode ON for 3s when locking/resetting."
             }
             return "Ensure WireGuard is ON and connected to standard Wi-Fi. For offline / SOS / cellular use, switch to Clash Mi in Settings."
         }
@@ -370,7 +376,18 @@ final class PinLockStore {
             {
                 keepAlive.setKeepAliveActive(false)
                 keepAlive.forceRefreshRealLocation()
-                if decoded.message.lowercased().contains("wireguard")
+                if decoded.message.lowercased().contains("airplane mode") {
+                    isWaitingForRealFix = false
+                    showRealFixRecoveryHint = false
+                    realFixHintTask?.cancel()
+                    warningHaptic += 1
+                    showToast(
+                        "Reset Needs Airplane Mode",
+                        subtitle: "Turn Airplane Mode ON for 3s, tap Force Reset GPS, then turn it OFF",
+                        icon: "airplane",
+                        style: .warning
+                    )
+                } else if decoded.message.lowercased().contains("wireguard")
                     || decoded.message.lowercased().contains("clash mi")
                 {
                     isWaitingForRealFix = false
@@ -658,6 +675,13 @@ final class PinLockStore {
     }
 
     func pairOnDevice() {
+        if isLockActive {
+            let msg = "Reset your active location lock before running on-device pairing."
+            lastPairingFeedback = PairingFeedback(message: msg, isError: true)
+            errorHaptic += 1
+            showToast("Reset Lock First", subtitle: "Reset GPS before pairing on-device", icon: "exclamationmark.triangle.fill", style: .warning)
+            return
+        }
         selectionHaptic += 1
         lastPairingFeedback = nil
         let rc = pinlock_pair_on_device()
@@ -757,6 +781,19 @@ final class PinLockStore {
         let fallback = selectedPlaceName ?? String(format: "%.4f, %.4f", coordinate.latitude, coordinate.longitude)
         let label = trimmed.isEmpty ? fallback : trimmed
         let subtitle = String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude)
+
+        let target = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        if let existingIdx = favorites.firstIndex(where: {
+            let saved = CLLocation(latitude: $0.latitude, longitude: $0.longitude)
+            return target.distance(from: saved) < 25.0
+        }) {
+            favorites[existingIdx].name = label
+            favorites[existingIdx].subtitle = subtitle
+            saveFavorites()
+            successHaptic += 1
+            showToast("Updated Saved Place", subtitle: label, icon: "star.fill", style: .success)
+            return
+        }
 
         let item = SavedLocation(
             id: UUID(),
