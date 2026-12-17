@@ -260,3 +260,9 @@ Open **PinLock → Settings (gear icon) → Advanced & Diagnostics → Copy Diag
 - [ios-app/](ios-app) — SwiftUI + MapKit iOS 17–27 app (`@Observable`, iOS 26 Liquid Glass with Material fallbacks, silent audio + background location keep-alive, `NWPathMonitor`, Bonjour discovery, onboarding & self-service settings).
 - [pinlock-cli/](pinlock-cli) — Cross-platform USB companion tool (**`PinLock-Setup.exe`** for Windows & Universal **`PinLock-Setup-macOS.dmg`** for Apple Silicon/Intel Macs): verifies Developer Mode, pairs via Remote Pairing over USB, auto-pushes `rp_pairing.plist` into PinLock via `HouseArrest`/`AFC`, and provides CLI location tests.
 - [.github/workflows/build-ipa.yml](.github/workflows/build-ipa.yml) — Automated cloud CI compiling `PinLock.ipa`, `PinLock-Setup.exe`, and `PinLock-Setup-macOS.dmg`, running unit tests, and publishing GitHub Releases on `v*` tags.
+
+---
+
+## Contributing & License
+
+Pull requests and bug reports are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for local build/test instructions, [.github/ISSUE_TEMPLATE](.github/ISSUE_TEMPLATE) for bug/feature templates, and [SECURITY.md](SECURITY.md) for security reporting. Licensed under the [MIT License](LICENSE).
