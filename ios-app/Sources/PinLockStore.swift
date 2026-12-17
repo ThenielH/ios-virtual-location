@@ -41,6 +41,7 @@ final class PinLockStore {
     @ObservationIgnored let keepAlive = BackgroundKeepAlive()
     @ObservationIgnored let bonjour = BonjourDiscovery()
     @ObservationIgnored private let networkMonitor = NetworkMonitor()
+    @ObservationIgnored private let clashConfigServer = LocalClashConfigServer()
 
     @ObservationIgnored private let favoritesKey = "pinlock.savedLocations.v1"
     @ObservationIgnored private let onboardingKey = "pinlock.hasSeenOnboarding.v1"
@@ -728,6 +729,40 @@ final class PinLockStore {
 
     func clashMiConfigText() -> String {
         takeRustString(pinlock_get_clash_mi_config())
+    }
+
+    func importIntoClashMiDirectly() async -> Bool {
+        let yaml = clashMiConfigText()
+        guard !yaml.isEmpty else {
+            errorHaptic += 1
+            showToast("Could Not Create Config", subtitle: "Try restarting PinLock", icon: "xmark.circle.fill", style: .error)
+            return false
+        }
+        guard let localURL = await clashConfigServer.serve(yaml: yaml) else {
+            return false
+        }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?")
+        guard let encoded = localURL.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            return false
+        }
+        let candidates = [
+            "clashmi://install-config?url=\(encoded)&name=PinLock",
+            "clash://install-config?url=\(encoded)&name=PinLock"
+        ]
+        for raw in candidates {
+            guard let schemeURL = URL(string: raw),
+                  UIApplication.shared.canOpenURL(schemeURL)
+            else { continue }
+            let opened = await UIApplication.shared.open(schemeURL)
+            if opened {
+                markVpnConfigSent(for: .clashMi, showToastMessage: false)
+                successHaptic += 1
+                showToast("Opening Clash Mi…", subtitle: "Pick No Overwrite when importing", icon: "arrow.up.forward.app.fill", style: .success)
+                return true
+            }
+        }
+        return false
     }
 
     func copyClashMiConfig() {

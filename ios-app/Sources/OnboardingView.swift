@@ -130,26 +130,62 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                     Button {
-                        presentConfigShareSheet()
+                        if isClashMi {
+                            launchClashMiImport()
+                        } else {
+                            presentConfigShareSheet()
+                        }
                     } label: {
-                        Label("Send Config Again", systemImage: "square.and.arrow.up")
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            isClashMi ? "Import into Clash Mi Again" : "Send Config Again",
+                            systemImage: isClashMi ? "arrow.up.forward.app.fill" : "square.and.arrow.up"
+                        )
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .tint(.green)
                     .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
+
+                    if isClashMi {
+                        Button {
+                            presentConfigShareSheet()
+                        } label: {
+                            Label("Save .yaml to Files", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.secondary)
+                        .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
+                    }
                 } else {
                     Button {
-                        presentConfigShareSheet()
+                        if isClashMi {
+                            launchClashMiImport()
+                        } else {
+                            presentConfigShareSheet()
+                        }
                     } label: {
                         Label(
-                            isClashMi ? "Send Config to Clash Mi" : "Send Config to WireGuard",
-                            systemImage: "square.and.arrow.up"
+                            isClashMi ? "Import Directly into Clash Mi" : "Send Config to WireGuard",
+                            systemImage: isClashMi ? "arrow.up.forward.app.fill" : "square.and.arrow.up"
                         )
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
+
+                    if isClashMi {
+                        Button {
+                            presentConfigShareSheet()
+                        } label: {
+                            Label("Save .yaml to Files Instead", systemImage: "square.and.arrow.up")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.secondary)
+                        .frame(minHeight: PinLockDesign.Layout.minTouchTarget)
+                    }
 
                     Button {
                         store.markVpnConfigSent(for: store.vpnAppChoice)
@@ -164,12 +200,23 @@ struct OnboardingView: View {
                 }
 
                 if isClashMi {
-                    Text("In Clash Mi: import with No Overwrite, select the PinLock profile, and toggle it ON. Zero internet traffic leaves your phone.")
+                    Text("Tap Import Directly into Clash Mi to open Clash Mi automatically (or Save .yaml to Files → Clash Mi → Profiles → + → Import). Pick No Overwrite and switch PinLock ON.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+        }
+    }
+
+    private func launchClashMiImport() {
+        store.selectionHaptic += 1
+        Task {
+            let opened = await store.importIntoClashMiDirectly()
+            if !opened {
+                store.showToast("Save YAML to Files", subtitle: "Then import via Clash Mi → Profiles → +", icon: "folder.badge.plus", style: .info)
+                presentConfigShareSheet()
             }
         }
     }

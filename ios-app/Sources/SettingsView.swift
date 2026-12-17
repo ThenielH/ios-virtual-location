@@ -203,7 +203,11 @@ struct SettingsView: View {
             }
 
             Button {
-                presentConfigShareSheet()
+                if store.vpnAppChoice == .clashMi {
+                    launchClashMiImport()
+                } else {
+                    presentConfigShareSheet()
+                }
             } label: {
                 LabeledContent {
                     if store.hasSentCurrentVpnConfig {
@@ -217,9 +221,17 @@ struct SettingsView: View {
                     }
                 } label: {
                     Label(
-                        store.vpnAppChoice == .clashMi ? "Send Config to Clash Mi" : "Send Config to WireGuard",
-                        systemImage: "square.and.arrow.up"
+                        store.vpnAppChoice == .clashMi ? "Import Directly into Clash Mi" : "Send Config to WireGuard",
+                        systemImage: store.vpnAppChoice == .clashMi ? "arrow.up.forward.app.fill" : "square.and.arrow.up"
                     )
+                }
+            }
+
+            if store.vpnAppChoice == .clashMi {
+                Button {
+                    presentConfigShareSheet()
+                } label: {
+                    Label("Save .yaml to Files (Fallback)", systemImage: "square.and.arrow.up")
                 }
             }
 
@@ -349,6 +361,17 @@ struct SettingsView: View {
             return "Blocked → Open Settings"
         default:
             return "Allow"
+        }
+    }
+
+    private func launchClashMiImport() {
+        store.selectionHaptic += 1
+        Task {
+            let opened = await store.importIntoClashMiDirectly()
+            if !opened {
+                store.showToast("Save YAML to Files", subtitle: "Then import via Clash Mi → Profiles → +", icon: "folder.badge.plus", style: .info)
+                presentConfigShareSheet()
+            }
         }
     }
 

@@ -106,8 +106,8 @@ Wait until you see **`ALL DONE!`** before pressing **Enter** and unplugging the 
    - If the Quick Setup screen appears, **Step 1 (Add Pairing File)** should already show a green **Paired ✓** badge!
 2. **Send the Clash Mi profile (Recommended — or pick WireGuard):**
    - **With Clash Mi (Recommended):**
-     1. In **Step 2**, keep **Clash Mi** selected and tap **Send Config to Clash Mi** *(Step 2 turns green once sent)*.
-     2. Pick **Clash Mi** in the Share Sheet (or save `PinLock-ClashMi.yaml` to Files and import via **Clash Mi → Profiles → `+` → Import**).
+     1. In **Step 2**, keep **Clash Mi** selected and tap **Import Directly into Clash Mi** *(opens Clash Mi automatically via a local `127.0.0.1` config link — Step 2 turns green once sent)*.
+     2. *(Fallback if needed:* tap **Save .yaml to Files Instead** → pick **Save to Files** → open **Clash Mi → Profiles → `+` → Import** and choose `PinLock-ClashMi.yaml`.)*
      3. When asked how to apply overrides/overwrite, pick **No Overwrite** (or disable profile overwrite in Clash Mi settings) so Clash Mi keeps the `tun.loopback-address` rules intact.
      4. Select the **`PinLock`** profile and flip the main switch in **Clash Mi** to **ON** (tap **Allow** if iOS asks permission to add VPN configurations, then enter your passcode).
    - **Optional WireGuard fallback:** Switch the Step 2 selector to **WireGuard**, tap **Send Config to WireGuard**, import `PinLock` into WireGuard, and flip it **ON** *(note: WireGuard requires active Wi-Fi to turn ON and often fails on cellular).*

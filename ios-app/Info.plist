@@ -38,7 +38,12 @@
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>PinLock uses background location permission to keep your locked virtual location active when you switch apps or lock the screen.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>PinLock discovers Apple's local Remote Pairing service over your WireGuard loopback tunnel.</string>
+	<string>PinLock discovers Apple's local Remote Pairing service over your Clash Mi or WireGuard loopback tunnel.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>clashmi</string>
+		<string>clash</string>
+	</array>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_remotepairing._tcp</string>
