@@ -8,35 +8,41 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Least privilege: build jobs (including pull requests) only get a read-only token.
+# Only the tag-triggered `release` job below is granted `contents: write`.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-ipa:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Don't leave the GITHUB_TOKEN in .git/config where dependency build scripts could read it.
+          persist-credentials: false
 
       - name: Install Rust toolchain with iOS target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: aarch64-apple-ios
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust-core
 
       - name: Run Rust unit tests
         working-directory: rust-core
-        run: cargo test
+        run: cargo test --locked
 
       - name: Build Rust static library for iOS
         working-directory: rust-core
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-        run: cargo build --release --target aarch64-apple-ios
+        run: cargo build --release --locked --target aarch64-apple-ios
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -67,7 +73,7 @@ jobs:
           cd dist && zip -r -q PinLock.ipa Payload
 
       - name: Upload PinLock.ipa artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: PinLock-ipa
           path: dist/PinLock.ipa
@@ -77,23 +83,28 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Don't leave the GITHUB_TOKEN in .git/config where dependency build scripts could read it.
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: pinlock-cli
 
       - name: Run CLI unit tests
         working-directory: pinlock-cli
-        run: cargo test
+        run: cargo test --locked
 
       - name: Build Windows 1-click setup tool
         working-directory: pinlock-cli
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Package Windows artifacts
         shell: pwsh
@@ -103,14 +114,14 @@ jobs:
           Copy-Item pinlock-cli/target/release/pinlock-cli.exe dist/pinlock-cli.exe
 
       - name: Upload PinLock-Setup.exe artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: PinLock-Setup-windows
           path: dist/PinLock-Setup.exe
           retention-days: 30
 
       - name: Upload pinlock-cli.exe artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: PinLock-cli-windows
           path: dist/pinlock-cli.exe
@@ -120,29 +131,33 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Don't leave the GITHUB_TOKEN in .git/config where dependency build scripts could read it.
+          persist-credentials: false
 
       - name: Install Rust toolchain (Apple Silicon + Intel)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: pinlock-cli
 
       - name: Run macOS CLI unit tests
         working-directory: pinlock-cli
-        run: cargo test
+        run: cargo test --locked
 
       - name: Build Universal macOS binary (Apple Silicon + Intel)
         working-directory: pinlock-cli
         env:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
-          cargo build --release --target aarch64-apple-darwin
-          cargo build --release --target x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
 
       - name: Package PinLock-Setup-macOS.dmg
         run: |
@@ -199,22 +214,53 @@ jobs:
           done
 
       - name: Upload PinLock-Setup-macOS.dmg artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: PinLock-Setup-macOS
           path: dist/PinLock-Setup-macOS.dmg
           retention-days: 30
 
+  dependency-audit:
+    # Reports known-vulnerable crates (RustSec). Not a release gate; reviewed exceptions live in
+    # each crate's .cargo/audit.toml with the reason they don't affect PinLock.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Audit rust-core
+        working-directory: rust-core
+        run: cargo audit
+
+      - name: Audit pinlock-cli
+        working-directory: pinlock-cli
+        run: cargo audit
+
   release:
     needs: [build-ipa, build-cli, build-cli-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Don't leave the GITHUB_TOKEN in .git/config where dependency build scripts could read it.
+          persist-credentials: false
 
       - name: Download built release assets
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: release-assets
           merge-multiple: true

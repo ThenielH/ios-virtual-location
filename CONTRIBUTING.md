@@ -21,9 +21,11 @@ Contributions are welcome — bug fixes, UI improvements, documentation updates,
 ### 1. Rust Core & CLI Tests (Windows, macOS, or Linux)
 
 ```bash
-cd rust-core && cargo test
-cd ../pinlock-cli && cargo test
+cd rust-core && cargo test --locked
+cd ../pinlock-cli && cargo test --locked
 ```
+
+`Cargo.lock` files are committed on purpose; if you change dependencies, commit the updated lockfile and run `cargo audit` in both crates.
 
 Check formatting and lints:
 

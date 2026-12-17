@@ -24,6 +24,8 @@ use idevice::tcp::adapter::Adapter;
 use idevice::tcp::handle::AdapterHandle;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr};
 use idevice::{Idevice, IdeviceService};
+use sha2::{Digest, Sha256, Sha384};
+use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -544,14 +546,44 @@ async fn generate_and_save_pairing(
             let _ = tokio::fs::create_dir_all(parent).await;
         }
     }
-    rp_file
-        .write_to_file(out_path)
-        .await
-        .map_err(|e| format!("Failed writing pairing file: {e:?}"))?;
+    let bytes = rp_file.to_bytes();
+    write_private_file(out_path, &bytes)
+        .map_err(|e| format!("Failed writing pairing file: {e}"))?;
+    Ok(bytes)
+}
 
-    tokio::fs::read(out_path)
-        .await
-        .map_err(|e| format!("Failed reading back pairing file: {e}"))
+/// Writes `bytes` atomically with owner-only permissions (0600 on macOS/Linux). The pairing
+/// file grants trusted-host access to the iPhone, so other local users must not read it.
+fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    let tmp = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        #[cfg(unix)]
+        {
+            // Tighten an existing backup left behind by older versions (rename keeps tmp's mode).
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 async fn cmd_pair(out_path: &Path) -> Result<(), String> {
@@ -850,27 +882,31 @@ async fn ensure_ddi_cached(dir: &Path) -> Result<(), String> {
     tokio::fs::create_dir_all(dir)
         .await
         .map_err(|e| format!("create cache dir: {e}"))?;
-    let files = [
-        ("Image.dmg", 1_000_000usize),
-        ("Image.dmg.trustcache", 64usize),
-        ("BuildManifest.plist", 1_024usize),
+    // (name, min bytes, max bytes)
+    let files: [(&str, u64, u64); 3] = [
+        ("Image.dmg", 1_000_000, 512 * 1024 * 1024),
+        ("Image.dmg.trustcache", 64, 16 * 1024 * 1024),
+        ("BuildManifest.plist", 1_024, 64 * 1024 * 1024),
     ];
     let client = reqwest::Client::builder()
         .user_agent("PinLockCLI/1.0")
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("reqwest client: {e}"))?;
 
-    for (name, min_len) in files {
+    for (name, min_len, max_len) in files {
         let dest = dir.join(name);
         if tokio::fs::metadata(&dest)
             .await
-            .map(|m| m.len() as usize >= min_len)
+            .map(|m| m.len() >= min_len)
             .unwrap_or(false)
         {
             continue;
         }
         println!("Downloading {name}...");
-        let resp = client
+        let mut resp = client
             .get(format!("{DDI_BASE_URL}/{name}"))
             .send()
             .await
@@ -878,15 +914,87 @@ async fn ensure_ddi_cached(dir: &Path) -> Result<(), String> {
         if !resp.status().is_success() {
             return Err(format!("HTTP {} for {name}", resp.status()));
         }
-        let bytes = resp.bytes().await.map_err(|e| format!("read {name}: {e}"))?;
-        if bytes.len() < min_len {
-            return Err(format!("{name} too small ({} bytes)", bytes.len()));
+        let tmp = dir.join(format!("{name}.tmp"));
+        let result: Result<(), String> = async {
+            let mut file = tokio::fs::File::create(&tmp)
+                .await
+                .map_err(|e| format!("write {name}: {e}"))?;
+            let mut written: u64 = 0;
+            while let Some(chunk) = resp.chunk().await.map_err(|e| format!("read {name}: {e}"))? {
+                written += chunk.len() as u64;
+                if written > max_len {
+                    return Err(format!("{name} is larger than expected"));
+                }
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|e| format!("write {name}: {e}"))?;
+            }
+            if written < min_len {
+                return Err(format!("{name} too small ({written} bytes)"));
+            }
+            file.sync_all().await.map_err(|e| format!("write {name}: {e}"))
         }
-        tokio::fs::write(&dest, &bytes)
+        .await;
+        if let Err(e) = result {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e);
+        }
+        tokio::fs::rename(&tmp, &dest)
             .await
-            .map_err(|e| format!("write {name}: {e}"))?;
+            .map_err(|e| format!("save {name}: {e}"))?;
+    }
+
+    let read = |name: &'static str| {
+        let path = dir.join(name);
+        async move { tokio::fs::read(&path).await.map_err(|e| format!("read {name}: {e}")) }
+    };
+    let image = read("Image.dmg").await?;
+    let trust_cache = read("Image.dmg.trustcache").await?;
+    let manifest = read("BuildManifest.plist").await?;
+    if let Err(e) = verify_ddi_set(&image, &trust_cache, &manifest) {
+        for (name, _, _) in files {
+            let _ = tokio::fs::remove_file(dir.join(name)).await;
+        }
+        return Err(format!("{e} (cache cleared; re-run to download again)"));
     }
     Ok(())
+}
+
+/// Checks Image.dmg / trustcache against the digests declared in BuildManifest.plist.
+fn verify_ddi_set(image: &[u8], trust_cache: &[u8], build_manifest: &[u8]) -> Result<(), String> {
+    let manifest: plist::Value = plist::from_bytes(build_manifest)
+        .map_err(|e| format!("BuildManifest.plist is not a valid plist: {e}"))?;
+    let identities = manifest
+        .as_dictionary()
+        .and_then(|d| d.get("BuildIdentities"))
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "BuildManifest.plist has no BuildIdentities".to_string())?;
+    let (img_384, tc_384) = (Sha384::digest(image), Sha384::digest(trust_cache));
+    let (img_256, tc_256) = (Sha256::digest(image), Sha256::digest(trust_cache));
+    let matches = |expected: Option<&[u8]>, d384: &[u8], d256: &[u8]| match expected {
+        Some(e) if e.len() == 48 => e == d384,
+        Some(e) if e.len() == 32 => e == d256,
+        _ => false,
+    };
+    let ok = identities.iter().any(|identity| {
+        let digest = |key: &str| {
+            identity
+                .as_dictionary()
+                .and_then(|d| d.get("Manifest"))
+                .and_then(|m| m.as_dictionary())
+                .and_then(|m| m.get(key))
+                .and_then(|e| e.as_dictionary())
+                .and_then(|e| e.get("Digest"))
+                .and_then(|d| d.as_data())
+        };
+        matches(digest("PersonalizedDMG"), &img_384, &img_256)
+            && matches(digest("LoadableTrustCache"), &tc_384, &tc_256)
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err("Developer Disk Image failed integrity check (does not match BuildManifest.plist)".to_string())
+    }
 }
 
 #[cfg(test)]
@@ -971,6 +1079,46 @@ mod tests {
             "-psn_0_999".to_string(),
         ];
         assert_eq!(filter_launch_args(psn_named_exe), vec!["-psn_binary".to_string()]);
+    }
+
+    #[test]
+    fn pairing_backup_is_written_owner_only() {
+        let dir = std::env::temp_dir().join(format!("pinlock_cli_perm_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("PinLock.rppairing");
+        std::fs::write(&path, b"old world-readable backup").unwrap();
+        write_private_file(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "mode={mode:o}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_ddi_set_rejects_mismatched_image() {
+        let image = vec![1u8; 2048];
+        let tc = vec![2u8; 64];
+        let entry = |d: Vec<u8>| {
+            let mut e = plist::Dictionary::new();
+            e.insert("Digest".into(), plist::Value::Data(d));
+            plist::Value::Dictionary(e)
+        };
+        let mut m = plist::Dictionary::new();
+        m.insert("PersonalizedDMG".into(), entry(Sha384::digest(&image).to_vec()));
+        m.insert("LoadableTrustCache".into(), entry(Sha384::digest(&tc).to_vec()));
+        let mut id = plist::Dictionary::new();
+        id.insert("Manifest".into(), plist::Value::Dictionary(m));
+        let mut root = plist::Dictionary::new();
+        root.insert("BuildIdentities".into(), plist::Value::Array(vec![plist::Value::Dictionary(id)]));
+        let mut xml = Vec::new();
+        plist::to_writer_xml(&mut xml, &plist::Value::Dictionary(root)).unwrap();
+
+        assert!(verify_ddi_set(&image, &tc, &xml).is_ok());
+        assert!(verify_ddi_set(&[9u8; 2048], &tc, &xml).is_err());
     }
 
     #[test]

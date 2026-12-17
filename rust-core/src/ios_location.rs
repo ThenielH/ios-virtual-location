@@ -25,6 +25,7 @@ use crate::ddi::{
     download_ddi_if_needed, ensure_personalized_ddi_mounted, ensure_personalized_ddi_mounted_rsd,
     has_cached_ddi, query_device_info, query_ecid_rsd,
 };
+use crate::fsutil::write_private_file;
 use crate::logger::log_info;
 use crate::wg_loopback::{DEFAULT_WG_PORT, WgKeyBundle, WgReflectorHandle};
 
@@ -35,6 +36,8 @@ const LOCKDOWN_PORT: u16 = 62078;
 const DEFAULT_RP_PORT: u16 = 49152;
 const ON_DEVICE_PAIR_TIMEOUT_SECS: u64 = 12;
 const DTSERVICEHUB_SERVICE: &str = "com.apple.instruments.dtservicehub";
+/// Real pairing plists are a few KB; reject anything larger before parsing it.
+pub const MAX_PAIRING_FILE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -96,7 +99,7 @@ enum EngineCmd {
 enum TunnelGuard {
     Legacy(AdapterHandle),
     RemotePairing {
-        _rp_client: RemotePairingClient<RpPairingSocket<TcpStream>>,
+        _rp_client: Box<RemotePairingClient<RpPairingSocket<TcpStream>>>,
         _adapter: AdapterHandle,
     },
 }
@@ -232,15 +235,19 @@ impl PinLockEngine {
     }
 
     pub fn save_pairing_file(&self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > MAX_PAIRING_FILE_BYTES {
+            return Err(format!("pairing file too large ({} bytes)", bytes.len()));
+        }
+
         if RpPairingFile::from_bytes(bytes).is_ok() {
-            std::fs::write(self.rp_pairing_path(), bytes)
+            write_private_file(&self.rp_pairing_path(), bytes)
                 .map_err(|e| format!("failed saving Remote Pairing file: {e}"))?;
             log_info("Saved and validated Remote Pairing (.rppairing) file");
             return Ok(());
         }
 
         if PairingFile::from_bytes(bytes).is_ok() {
-            std::fs::write(self.legacy_pairing_path(), bytes)
+            write_private_file(&self.legacy_pairing_path(), bytes)
                 .map_err(|e| format!("failed saving legacy Lockdown pairing file: {e}"))?;
             log_info("Saved legacy Lockdown pairing file (iOS 26.4+/27 requires Remote Pairing)");
             return Ok(());
@@ -576,10 +583,8 @@ async fn pair_remote_with_timeout(
         }
     }
 
-    rp_file
-        .write_to_file(data_dir.join(RP_PAIRING_FILENAME))
-        .await
-        .map_err(|e| format!("failed saving rp_pairing.plist: {e:?}"))?;
+    write_private_file(&data_dir.join(RP_PAIRING_FILENAME), &rp_file.to_bytes())
+        .map_err(|e| format!("failed saving rp_pairing.plist: {e}"))?;
 
     log_info("On-device Remote Pairing completed and saved!");
     Ok(())
@@ -1135,7 +1140,7 @@ async fn open_remote_pairing_rsd(
     log_info(format!("RSD handshake complete ({} services)", handshake.services.len()));
     Ok((
         TunnelGuard::RemotePairing {
-            _rp_client: rp_client,
+            _rp_client: Box::new(rp_client),
             _adapter: handle,
         },
         handshake,
@@ -1447,7 +1452,7 @@ async fn run_location_session(
 
     match timeout(Duration::from_secs(8), loc_sim.set(cur_lat, cur_lng)).await {
         Ok(Ok(())) => {
-            log_info(format!("Location locked at ({cur_lat:.6}, {cur_lng:.6})"));
+            log_info(format!("Location locked at (~{cur_lat:.3}, ~{cur_lng:.3})"));
             update_status_with_attempt(
                 &shared,
                 "locked",
@@ -1524,7 +1529,7 @@ async fn run_location_session(
                         cur_lng = lng;
                         match timeout(Duration::from_secs(6), loc_sim.set(lat, lng)).await {
                             Ok(Ok(())) => {
-                                log_info(format!("Moved locked location to ({lat:.6}, {lng:.6})"));
+                                log_info(format!("Moved locked location to (~{lat:.3}, ~{lng:.3})"));
                                 update_status_with_attempt(
                                     &shared,
                                     "locked",
@@ -1638,7 +1643,7 @@ fn save_config(data_dir: &Path, cfg: &PersistedConfig) -> Result<(), String> {
     let path = data_dir.join(CONFIG_FILENAME);
     let json = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("failed serializing config: {e}"))?;
-    std::fs::write(path, json).map_err(|e| format!("failed writing config: {e}"))
+    write_private_file(&path, json.as_bytes()).map_err(|e| format!("failed writing config: {e}"))
 }
 
 #[cfg(test)]

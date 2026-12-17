@@ -3,6 +3,7 @@ import Foundation
 import MapKit
 import Observation
 import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -53,6 +54,7 @@ final class PinLockStore {
     @ObservationIgnored private var geocodeTask: Task<Void, Never>?
     @ObservationIgnored private var realFixHintTask: Task<Void, Never>?
     @ObservationIgnored private var isSceneActive = true
+    @ObservationIgnored private var pollTick = 0
     @ObservationIgnored var isViewingDiagnostics = false
 
     init() {
@@ -61,12 +63,14 @@ final class PinLockStore {
         sentVpnConfigs = Set(UserDefaults.standard.stringArray(forKey: sentVpnConfigsKey) ?? [])
         UserDefaults.standard.removeObject(forKey: "pinlock.lastRealLocation.v1")
 
-        let docsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dataDir = docsURL.appendingPathComponent("PinLockData", isDirectory: true)
+        // Keys and config live in private Application Support storage (not the Files app).
+        let dataDir = PinLockDataStorage.preparePrivateDataDirectory()
         _ = dataDir.path.withCString { cstr in
             pinlock_init(cstr)
         }
+        // Install a pairing file pushed by PinLock-Setup (or left by an older version) before
+        // the first status refresh so onboarding sees the correct pairing state.
+        ingestPushedPairingFileIfPresent(announce: false)
 
         loadFavorites()
         wireCallbacks()
@@ -302,6 +306,11 @@ final class PinLockStore {
             let interval: Duration = isSceneActive ? .milliseconds(500) : .seconds(5)
             try? await Task.sleep(for: interval)
             guard !Task.isCancelled else { break }
+            pollTick &+= 1
+            // PinLock-Setup can push a pairing file while the app is open; pick it up every ~3s.
+            if !isSceneActive || pollTick % 6 == 0 {
+                ingestPushedPairingFileIfPresent(announce: true)
+            }
             refreshNow()
         }
     }
@@ -314,6 +323,7 @@ final class PinLockStore {
     }
 
     func handleSceneActive() {
+        ingestPushedPairingFileIfPresent(announce: true)
         keepAlive.requestLocationPermission()
         if isLockActive && status.state != "resetting" {
             _ = pinlock_nudge_reconnect()
@@ -493,17 +503,48 @@ final class PinLockStore {
         }
     }
 
+    private func savePairingData(_ data: Data) -> Int32 {
+        data.withUnsafeBytes { rawBuf -> Int32 in
+            guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return -1 }
+            return pinlock_save_pairing_file(base, data.count)
+        }
+    }
+
+    /// Validates a pairing file that PinLock-Setup pushed into the user-visible Documents inbox,
+    /// installs it into private storage, and deletes the exposed copy.
+    func ingestPushedPairingFileIfPresent(announce: Bool) {
+        guard let url = PinLockDataStorage.pushedPairingFileURL,
+              FileManager.default.fileExists(atPath: url.path)
+        else { return }
+
+        let data = try? PinLockDataStorage.readPairingFile(at: url)
+        let rc = data.map { savePairingData($0) } ?? -1
+        try? FileManager.default.removeItem(at: url)
+        PinLockDataStorage.removeInboxDirectoryIfEmpty()
+        refreshNow()
+
+        guard announce else { return }
+        if rc == 0 {
+            successHaptic += 1
+            showToast("Pairing File Installed", subtitle: "Received from PinLock-Setup", icon: "checkmark.seal.fill", style: .success)
+        } else {
+            errorHaptic += 1
+            showToast("Invalid Pairing File", subtitle: "Run PinLock-Setup again over USB", icon: "xmark.circle.fill", style: .error)
+        }
+    }
+
     func importPairingFile(from url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer {
             if scoped { url.stopAccessingSecurityScopedResource() }
         }
         do {
-            let data = try Data(contentsOf: url)
-            let rc = data.withUnsafeBytes { rawBuf -> Int32 in
-                guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return -1 }
-                return pinlock_save_pairing_file(base, data.count)
+            guard let data = try PinLockDataStorage.readPairingFile(at: url) else {
+                errorHaptic += 1
+                showToast("Invalid Pairing File", subtitle: "File is empty or too large — choose PinLock.rppairing", icon: "xmark.circle.fill", style: .error)
+                return
             }
+            let rc = savePairingData(data)
             refreshNow()
             if rc == 0 {
                 successHaptic += 1
@@ -722,9 +763,13 @@ final class PinLockStore {
     func copyWgConfig() {
         let conf = wgConfigText()
         guard !conf.isEmpty else { return }
-        UIPasteboard.general.string = conf
+        // Contains the WireGuard private key: keep it off Universal Clipboard and expire it.
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: conf]],
+            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)]
+        )
         successHaptic += 1
-        showToast("WireGuard Config Copied", subtitle: "Paste or create tunnel in WireGuard", icon: "doc.on.doc.fill", style: .success)
+        showToast("WireGuard Config Copied", subtitle: "Paste into WireGuard within 2 minutes", icon: "doc.on.doc.fill", style: .success)
     }
 
     func clashMiConfigText() -> String {
@@ -782,7 +827,10 @@ final class PinLockStore {
 
     func copyDiagnosticLogs() {
         refreshLogsNow()
-        UIPasteboard.general.string = logs.joined(separator: "\n")
+        UIPasteboard.general.setItems(
+            [[UTType.utf8PlainText.identifier: logs.joined(separator: "\n")]],
+            options: [.localOnly: true]
+        )
         successHaptic += 1
         showToast("Diagnostic Logs Copied", subtitle: "\(logs.count) log lines copied", icon: "doc.on.doc.fill", style: .success)
     }

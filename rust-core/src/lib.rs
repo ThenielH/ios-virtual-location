@@ -1,4 +1,5 @@
 pub mod ddi;
+pub mod fsutil;
 pub mod ios_location;
 pub mod logger;
 pub mod wg_loopback;
@@ -7,10 +8,12 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::path::Path;
 
-use crate::ios_location::{engine, init_engine};
+use crate::ios_location::{MAX_PAIRING_FILE_BYTES, engine, init_engine};
 use crate::logger::{get_logs_json, log_info};
 
-fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
+/// # Safety
+/// `ptr` must be null or point to a NUL-terminated string that outlives `'a`.
+unsafe fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
     if ptr.is_null() {
         return None;
     }
@@ -23,9 +26,11 @@ fn into_c_string(s: String) -> *mut c_char {
         .into_raw()
 }
 
+/// # Safety
+/// `data_dir` must be null or a valid NUL-terminated C string.
 #[no_mangle]
-pub extern "C" fn pinlock_init(data_dir: *const c_char) -> i32 {
-    let Some(dir) = cstr_to_str(data_dir) else {
+pub unsafe extern "C" fn pinlock_init(data_dir: *const c_char) -> i32 {
+    let Some(dir) = (unsafe { cstr_to_str(data_dir) }) else {
         return -1;
     };
     match init_engine(Path::new(dir)) {
@@ -45,9 +50,15 @@ pub extern "C" fn pinlock_has_pairing_file() -> i32 {
     }
 }
 
+/// # Safety
+/// `bytes` must be null or point to at least `len` readable bytes.
 #[no_mangle]
-pub extern "C" fn pinlock_save_pairing_file(bytes: *const u8, len: usize) -> i32 {
+pub unsafe extern "C" fn pinlock_save_pairing_file(bytes: *const u8, len: usize) -> i32 {
     if bytes.is_null() || len == 0 {
+        return -1;
+    }
+    if len > MAX_PAIRING_FILE_BYTES {
+        log_info(format!("save_pairing_file error: file too large ({len} bytes)"));
         return -1;
     }
     let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
@@ -76,9 +87,11 @@ pub extern "C" fn pinlock_get_clash_mi_config() -> *mut c_char {
     }
 }
 
+/// # Safety
+/// `device_ip` must be null or a valid NUL-terminated C string.
 #[no_mangle]
-pub extern "C" fn pinlock_set_config(device_ip: *const c_char, use_internal_wg: i32) -> i32 {
-    let Some(ip) = cstr_to_str(device_ip) else {
+pub unsafe extern "C" fn pinlock_set_config(device_ip: *const c_char, use_internal_wg: i32) -> i32 {
+    let Some(ip) = (unsafe { cstr_to_str(device_ip) }) else {
         return -1;
     };
     match engine().and_then(|e| e.set_config(ip, use_internal_wg != 0)) {
@@ -208,11 +221,30 @@ pub extern "C" fn pinlock_get_logs_json() -> *mut c_char {
     into_c_string(get_logs_json())
 }
 
+/// # Safety
+/// `ptr` must be null or a pointer previously returned by a `pinlock_*` string function,
+/// and must not be used again after this call.
 #[no_mangle]
-pub extern "C" fn pinlock_free_string(ptr: *mut c_char) {
+pub unsafe extern "C" fn pinlock_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe {
             let _ = CString::from_raw(ptr);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_pairing_file_rejects_null_empty_and_oversized_input() {
+        unsafe {
+            assert_eq!(pinlock_save_pairing_file(std::ptr::null(), 10), -1);
+            let small = [0u8; 4];
+            assert_eq!(pinlock_save_pairing_file(small.as_ptr(), 0), -1);
+            // Oversized input is rejected before the buffer is ever read.
+            assert_eq!(pinlock_save_pairing_file(small.as_ptr(), MAX_PAIRING_FILE_BYTES + 1), -1);
         }
     }
 }

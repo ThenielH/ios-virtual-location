@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Security & Performance Audit
+See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for full details.
+- **Private Key Storage:** Pairing records, WireGuard keys, config, and the Developer Disk Image cache moved from the user-visible `Documents/PinLockData` folder (Files app / Finder file sharing) to private `Application Support/PinLockData`, written atomically with `0600` permissions and excluded from backups. Existing installs migrate automatically on first launch (keys preserved), and pairing files pushed by `PinLock-Setup` are validated, installed privately, and removed from Documents.
+- **Safer Setup Backups:** `PinLock-Setup` writes `PinLock.rppairing` with owner-only permissions.
+- **Verified DDI Downloads:** Developer Disk Image files are streamed to disk (no 70 MB in-memory buffer), time out instead of hanging, are size-capped, serialized, and verified against `BuildManifest.plist` SHA-384 digests; a corrupt cache is purged and re-downloaded automatically.
+- **Hardening:** WireGuard reflector only trusts authenticated peers, WireGuard config copies are local-only and expire after 2 minutes, pairing-file imports are capped at 1 MB, FFI pointer functions are marked `unsafe`, and diagnostic logs round coordinates.
+- **CI Supply Chain:** Read-only `GITHUB_TOKEN` by default, `persist-credentials: false`, SHA-pinned actions, committed `Cargo.lock` with `--locked` builds, and a new `cargo audit` job.
+- **Smoother Map Panning:** Gesture bookkeeping no longer invalidates the whole SwiftUI view tree on every camera frame.
+
 ## v1.0.6
 
 ### Highlights
