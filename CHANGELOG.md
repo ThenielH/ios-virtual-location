@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.6
+
+### Highlights
+- **Streamlined Settings Hub:** Reorganized Settings into 3 clean sections (`Status`, `Connection`, `Tools & Guides`) with dedicated **Disclaimers & Reminders** and **Help & FAQ** sub-pages instead of long inline paragraphs.
+- **1-Tap Direct Clash Mi Import:** Added an on-device `127.0.0.1` HTTP server + `clashmi://install-config` deep-link opener (**Import Directly into Clash Mi**), plus a **Save .yaml to Files** fallback since Clash Mi does not register in the iOS Share Sheet like WireGuard.
+- **Cellular-Only `os error 61` Guidance:** Added automatic detection and clear in-app / FAQ / README instructions for iOS cellular-only blocking on port `49152` (flip **Airplane Mode ON for 3s → Lock/Move/Reset → Airplane Mode OFF** with Clash Mi ON).
+- **Edge-Case & Stability Fixes:** Rejected reserved/broadcast/`198.18.x.x` tunnel IPs in both Rust and Swift, blocked on-device pairing while a lock session is active, fixed async search-suggestion race conditions on clear/tap, and updated duplicate Saved Places in place.
+- **Open-Source Contributor Ready:** Added MIT `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, GitHub issue/PR templates, PR CI checks, and multi-SDK Simulator + Device support in `ios-app/project.yml`.
+
 ## v1.0.5
 
 ### Highlights
