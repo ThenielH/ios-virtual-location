@@ -13,7 +13,7 @@ PinLock lets you set your iPhone's system-wide GPS location to any point on Eart
 ## Privacy & Safety (Read Before Starting)
 
 - **Apple ID for sideloading (Main or Burner — your choice):** Using your **main Apple ID** is perfectly fine, and a burner Apple ID is **not required**. Creating a separate free Apple ID is purely optional if you prefer not to sign into sideloading tools with your primary iCloud account. *(Either way, do **not** log out of your main Apple ID in iPhone Settings—you only sign in inside your sideloading tool on PC.)*
-- **Your pairing file stays on your computer and iPhone:** PinLock Setup (`PinLock-Setup.exe` / `PinLock-Setup-macOS.dmg`) creates a unique `PinLock.rppairing` file cryptographically tied to your iPhone and copies it into PinLock over USB. **Never share or upload your `.rppairing` file anywhere.**
+- **Your pairing file stays on your computer and iPhone:** PinLock Setup (`PinLock-Setup.exe` / `PinLock-Setup-macOS.dmg`) creates a unique `PinLock.rppairing` file cryptographically tied to your iPhone and copies it into PinLock over USB, where PinLock moves it into private app storage (hidden from the Files app and excluded from backups). **Never share or upload your `.rppairing` file anywhere.**
 - **No external VPN servers:** PinLock's **Clash Mi** YAML sets `dns.enable: false`, `route-address: [10.7.0.1/32]`, and `MATCH,DIRECT` — only the single loopback IP enters Clash Mi's tunnel, and zero internet traffic leaves your device through any remote server. *(If you choose **WireGuard** instead, it likewise loops only `10.7.0.1/32` to `127.0.0.1` inside your phone.)*
 
 ---
@@ -92,7 +92,7 @@ Keep your iPhone **plugged in via USB and unlocked on the Home Screen**:
 2. Detects the installed PinLock app on your iPhone.
 3. Generates a fresh iOS 17–27 **Remote Pairing** file (tap **Allow** / **Trust** and enter your iPhone passcode if iOS prompts!).
 4. Pushes the pairing file directly into PinLock's internal storage and verifies the byte count.
-5. Saves an extra backup copy (`PinLock.rppairing`) next to `PinLock-Setup.exe` on Windows, or inside your `~/Downloads` folder on macOS.
+5. Saves an extra backup copy (`PinLock.rppairing`) next to `PinLock-Setup.exe` on Windows, or inside your `~/Downloads` folder on macOS (readable only by your user account).
 
 Wait until you see **`ALL DONE!`** before pressing **Enter** and unplugging the USB cable.
 
@@ -250,7 +250,7 @@ Apps signed with a **free** Apple ID expire after **7 days** (paid Apple Develop
 ---
 
 ### How to Grab Diagnostic Logs (If Something Unexpected Happens)
-Open **PinLock → Settings (gear icon) → Advanced & Diagnostics → Copy Diagnostic Logs** (button turns green when copied) and share or inspect them when troubleshooting. *(Diagnostic logs contain no passwords or pairing keys.)*
+Open **PinLock → Settings (gear icon) → Advanced & Diagnostics → Copy Diagnostic Logs** (button turns green when copied) and share or inspect them when troubleshooting. *(Diagnostic logs contain no passwords or pairing keys, and locked coordinates are rounded to ~100 m.)*
 
 ---
 

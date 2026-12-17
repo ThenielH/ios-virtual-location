@@ -1,0 +1,12 @@
+# Reviewed RustSec advisories that do not affect PinLock. Re-check when idevice/boringtun update.
+[advisories]
+ignore = [
+    # rsa 0.9 "Marvin" timing side channel in RSA *decryption*. Pulled in by idevice, which only
+    # uses rsa for key generation and signing (pairing certificates); PinLock never decrypts RSA.
+    # No patched 0.9.x exists; idevice 0.1.68 is the latest release.
+    "RUSTSEC-2023-0071",
+    # curve25519-dalek 4.1.3 AVX-512 backend bug. That backend is only compiled on nightly Rust
+    # (cfg(nightly)); PinLock builds with stable Rust and the iOS target is ARM. Fix needs
+    # curve25519-dalek 5.x, which x25519-dalek/ed25519-dalek (via boringtun/idevice) don't support yet.
+    "RUSTSEC-2026-0620",
+]

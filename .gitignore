@@ -11,10 +11,10 @@ wg_keys.json
 .ddi_cache/
 
 # Rust build artifacts
+# (Cargo.lock files are committed on purpose: release builds use `--locked` so every
+#  dependency version is pinned and reviewable.)
 rust-core/target/
-rust-core/Cargo.lock
 pinlock-cli/target/
-pinlock-cli/Cargo.lock
 
 # Xcode / iOS build artifacts
 ios-app/PinLock.xcodeproj/

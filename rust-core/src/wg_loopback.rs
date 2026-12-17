@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant, interval};
 
+use crate::fsutil::write_private_file;
 use crate::logger::log_info;
 
 pub const DEFAULT_WG_PORT: u16 = 51_820;
@@ -60,7 +61,7 @@ impl WgKeyBundle {
         let bundle = Self::generate();
         let json = serde_json::to_string_pretty(&bundle)
             .map_err(|e| format!("failed to serialize WireGuard keys: {e}"))?;
-        std::fs::write(&path, json)
+        write_private_file(&path, json.as_bytes())
             .map_err(|e| format!("failed to persist WireGuard keys: {e}"))?;
         Ok(bundle)
     }
@@ -234,6 +235,19 @@ struct ReflectorCtx {
     consecutive_tunn_errs: u32,
 }
 
+impl ReflectorCtx {
+    /// Records `peer` as the live WireGuard client. Only called after boringtun has
+    /// authenticated the datagram, so an unauthenticated local sender cannot redirect
+    /// keepalives/handshakes or make a dead session look alive.
+    fn note_authenticated_peer(&mut self, peer: PeerEndpoint) {
+        self.last_rx_at = Instant::now();
+        if self.last_peer != Some(peer) {
+            self.last_handshake_log = None;
+            self.last_peer = Some(peer);
+        }
+    }
+}
+
 fn should_log(last_at: &mut Option<Instant>, cooldown_secs: u64) -> bool {
     let now = Instant::now();
     if last_at.is_none_or(|prev| now.duration_since(prev) >= Duration::from_secs(cooldown_secs)) {
@@ -383,11 +397,6 @@ impl WgReflectorHandle {
                             continue;
                         };
                         let peer = PeerEndpoint { addr: peer_addr, is_v6: false };
-                        ctx.last_rx_at = Instant::now();
-                        if ctx.last_peer != Some(peer) {
-                            ctx.last_handshake_log = None;
-                            ctx.last_peer = Some(peer);
-                        }
                         handle_udp_datagram(
                             &mut ctx,
                             &socket_v4,
@@ -402,11 +411,6 @@ impl WgReflectorHandle {
                             continue;
                         };
                         let peer = PeerEndpoint { addr: peer_addr, is_v6: true };
-                        ctx.last_rx_at = Instant::now();
-                        if ctx.last_peer != Some(peer) {
-                            ctx.last_handshake_log = None;
-                            ctx.last_peer = Some(peer);
-                        }
                         handle_udp_datagram(
                             &mut ctx,
                             &socket_v4,
@@ -464,6 +468,12 @@ async fn handle_udp_datagram(
     match ctx.tunn.decapsulate(src_ip, datagram, &mut ctx.dec_buf) {
         TunnResult::WriteToNetwork(out) => {
             ctx.consecutive_tunn_errs = 0;
+            // `out` borrows `ctx.dec_buf`, so update the peer fields directly (disjoint borrows).
+            ctx.last_rx_at = Instant::now();
+            if ctx.last_peer != Some(peer) {
+                ctx.last_handshake_log = None;
+                ctx.last_peer = Some(peer);
+            }
             if should_log(&mut ctx.last_handshake_log, 30) {
                 log_info(format!("WireGuard handshake active with peer {}", peer.addr));
             }
@@ -472,6 +482,11 @@ async fn handle_udp_datagram(
         }
         TunnResult::WriteToTunnelV4(ip_pkt, _) => {
             ctx.consecutive_tunn_errs = 0;
+            ctx.last_rx_at = Instant::now();
+            if ctx.last_peer != Some(peer) {
+                ctx.last_handshake_log = None;
+                ctx.last_peer = Some(peer);
+            }
             if reflect_ipv4_packet_for(ip_pkt, ctx.client_ip, ctx.device_ip) {
                 if !ctx.logged_reflect {
                     ctx.logged_reflect = true;
@@ -481,8 +496,9 @@ async fn handle_udp_datagram(
                         Ipv4Addr::from(ctx.device_ip)
                     ));
                 }
-                let copy = ip_pkt.to_vec();
-                if let TunnResult::WriteToNetwork(out) = ctx.tunn.encapsulate(&copy, &mut ctx.enc_buf) {
+                // `ip_pkt` borrows `ctx.dec_buf`; `tunn`/`enc_buf` are disjoint fields,
+                // so the packet can be re-encrypted in place without a heap copy.
+                if let TunnResult::WriteToNetwork(out) = ctx.tunn.encapsulate(ip_pkt, &mut ctx.enc_buf) {
                     send_to_peer(socket_v4, socket_v6, peer, out).await;
                 }
             } else if ip_pkt.len() >= 20 && should_log(&mut ctx.last_drop_log, 5) {
@@ -496,11 +512,13 @@ async fn handle_udp_datagram(
             }
         }
         TunnResult::WriteToTunnelV6(_, _) => {
+            ctx.note_authenticated_peer(peer);
             if should_log(&mut ctx.last_drop_log, 5) {
                 log_info("WireGuard ignored IPv6 tunnel packet (IPv4 loopback expected)");
             }
         }
-        TunnResult::Done => {}
+        // Authenticated keepalive / cookie reply.
+        TunnResult::Done => ctx.note_authenticated_peer(peer),
         TunnResult::Err(err) => {
             ctx.consecutive_tunn_errs = ctx.consecutive_tunn_errs.saturating_add(1);
             if should_log(&mut ctx.last_err_log, 5) {

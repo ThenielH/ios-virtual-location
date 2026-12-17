@@ -9,8 +9,6 @@ struct ContentView: View {
 
     @State private var cameraPosition: MapCameraPosition = .userLocation(fallback: .automatic)
     @State private var selectedCoord: CLLocationCoordinate2D?
-    @State private var visibleRegion: MKCoordinateRegion?
-    @State private var hasCenteredInitially = false
     @State private var mapStyleChoice: MapStyleChoice = .standard
 
     @State private var searchQuery = ""
@@ -19,24 +17,14 @@ struct ContentView: View {
     @State private var isSearching = false
     @State private var hasSearchedWithNoResults = false
 
-    @State private var pendingTapTask: Task<Void, Never>?
-    @State private var cameraIdleTask: Task<Void, Never>?
-    @State private var searchTask: Task<Void, Never>?
-    @State private var isCameraMoving = false
-    @State private var lastTapTimestamp: Date = .distantPast
-    @State private var lastCommittedTapTime: Date = .distantPast
-    @State private var previousSelectedCoord: CLLocationCoordinate2D?
-    @State private var previousPlaceName: String?
 
     @State private var activeSheet: ActiveSheet?
     @State private var showSaveFavoriteAlert = false
     @State private var newFavoriteName = ""
 
-    @State private var topChromeFrame: CGRect = .zero
-    @State private var floatingControlsFrame: CGRect = .zero
-    @State private var bottomCardFrame: CGRect = .zero
-    @State private var lastUIInteractionTime: Date = .distantPast
     @FocusState private var isSearchFocused: Bool
+    /// Gesture/camera bookkeeping that never affects rendering (see `MapInteractionState`).
+    @State private var interaction = MapInteractionState()
 
     private var lockedCoordinate: CLLocationCoordinate2D? {
         guard store.isLocked,
@@ -72,7 +60,7 @@ struct ContentView: View {
                         .onGeometryChange(for: CGRect.self) { proxy in
                             proxy.frame(in: .global)
                         } action: { newFrame in
-                            floatingControlsFrame = newFrame
+                            interaction.floatingControlsFrame = newFrame
                         }
                 }
 
@@ -119,7 +107,7 @@ struct ContentView: View {
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .global)
                 } action: { newFrame in
-                    bottomCardFrame = newFrame
+                    interaction.bottomCardFrame = newFrame
                 }
             }
             .padding(.horizontal, PinLockDesign.Spacing.small)
@@ -134,7 +122,7 @@ struct ContentView: View {
                     .onGeometryChange(for: CGRect.self) { proxy in
                         proxy.frame(in: .global)
                     } action: { newFrame in
-                        topChromeFrame = newFrame
+                        interaction.topChromeFrame = newFrame
                     }
 
                 Spacer(minLength: 0)
@@ -193,9 +181,9 @@ struct ContentView: View {
             }
         }
         .onDisappear {
-            pendingTapTask?.cancel()
-            cameraIdleTask?.cancel()
-            searchTask?.cancel()
+            interaction.pendingTapTask?.cancel()
+            interaction.cameraIdleTask?.cancel()
+            interaction.searchTask?.cancel()
         }
         .onChange(of: store.liveCoordinateVersion) { _, _ in
             centerInitiallyIfNeeded()
@@ -205,7 +193,7 @@ struct ContentView: View {
                 selectedCoord = nil
                 store.selectedPlaceName = nil
                 store.cancelPendingGeocode()
-                hasCenteredInitially = false
+                interaction.hasCenteredInitially = false
                 centerInitiallyIfNeeded()
             }
         }
@@ -219,7 +207,7 @@ struct ContentView: View {
             guard !Task.isCancelled else { return }
             hasSearchedWithNoResults = false
             searchResults = []
-            searchCompleter.update(query: trimmed, region: visibleRegion)
+            searchCompleter.update(query: trimmed, region: interaction.visibleRegion)
         }
         .sensoryFeedback(.success, trigger: store.successHaptic)
         .sensoryFeedback(.warning, trigger: store.warningHaptic)
@@ -253,24 +241,24 @@ struct ContentView: View {
                 MapScaleView()
             }
             .onMapCameraChange(frequency: .continuous) { context in
-                visibleRegion = context.region
-                isCameraMoving = true
-                pendingTapTask?.cancel()
-                pendingTapTask = nil
+                interaction.visibleRegion = context.region
+                interaction.isCameraMoving = true
+                interaction.pendingTapTask?.cancel()
+                interaction.pendingTapTask = nil
 
                 // If user started a slow double-tap or one-finger drag zoom right after a tap committed, revert that accidental pin.
-                if Date().timeIntervalSince(lastCommittedTapTime) < 0.38 {
-                    selectedCoord = previousSelectedCoord
-                    store.selectedPlaceName = previousPlaceName
+                if Date().timeIntervalSince(interaction.lastCommittedTapTime) < 0.38 {
+                    selectedCoord = interaction.previousSelectedCoord
+                    store.selectedPlaceName = interaction.previousPlaceName
                     store.cancelPendingGeocode()
-                    lastCommittedTapTime = .distantPast
+                    interaction.lastCommittedTapTime = .distantPast
                 }
 
-                cameraIdleTask?.cancel()
-                cameraIdleTask = Task { @MainActor in
+                interaction.cameraIdleTask?.cancel()
+                interaction.cameraIdleTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(120))
                     guard !Task.isCancelled else { return }
-                    isCameraMoving = false
+                    interaction.isCameraMoving = false
                 }
             }
             .onTapGesture(coordinateSpace: .global) { globalPoint in
@@ -521,21 +509,21 @@ struct ContentView: View {
     }
 
     private func centerInitiallyIfNeeded() {
-        guard !hasCenteredInitially else { return }
+        guard !interaction.hasCenteredInitially else { return }
         if let locked = lockedCoordinate {
-            hasCenteredInitially = true
+            interaction.hasCenteredInitially = true
             selectedCoord = locked
             cameraPosition = .region(regionForCoordinate(locked))
             store.resolvePlaceName(for: locked)
         } else if let live = store.liveCoordinate {
-            hasCenteredInitially = true
+            interaction.hasCenteredInitially = true
             cameraPosition = .region(regionForCoordinate(live, meters: 2500))
         }
     }
 
     private func recenterOnUser() {
         store.selectionHaptic += 1
-        hasCenteredInitially = true
+        interaction.hasCenteredInitially = true
         if store.locationAuthStatus == .denied || store.locationAuthStatus == .restricted {
             store.warningHaptic += 1
             store.showToast("Location Permission Needed", subtitle: "Allow Location access in Settings to recenter", icon: "location.slash", style: .warning)
@@ -561,14 +549,14 @@ struct ContentView: View {
     }
 
     private func registerUIInteraction() {
-        lastUIInteractionTime = Date()
-        pendingTapTask?.cancel()
-        pendingTapTask = nil
+        interaction.lastUIInteractionTime = Date()
+        interaction.pendingTapTask?.cancel()
+        interaction.pendingTapTask = nil
     }
 
     private func clearSelectedPin() {
-        pendingTapTask?.cancel()
-        pendingTapTask = nil
+        interaction.pendingTapTask?.cancel()
+        interaction.pendingTapTask = nil
         selectedCoord = nil
         store.selectedPlaceName = nil
         store.cancelPendingGeocode()
@@ -576,10 +564,10 @@ struct ContentView: View {
     }
 
     private func isPointInsideChrome(_ globalPoint: CGPoint) -> Bool {
-        var frames = [topChromeFrame]
+        var frames = [interaction.topChromeFrame]
         if !isSearchOverlayActive {
-            frames.append(floatingControlsFrame)
-            frames.append(bottomCardFrame)
+            frames.append(interaction.floatingControlsFrame)
+            frames.append(interaction.bottomCardFrame)
         }
         return frames.contains { rect in
             !rect.isEmpty && rect.insetBy(dx: -8, dy: -8).contains(globalPoint)
@@ -591,7 +579,7 @@ struct ContentView: View {
             return
         }
 
-        if Date().timeIntervalSince(lastUIInteractionTime) < 0.35 {
+        if Date().timeIntervalSince(interaction.lastUIInteractionTime) < 0.35 {
             return
         }
 
@@ -604,42 +592,42 @@ struct ContentView: View {
             return
         }
 
-        if isCameraMoving {
+        if interaction.isCameraMoving {
             return
         }
 
         let now = Date()
-        if now.timeIntervalSince(lastTapTimestamp) < 0.30 {
+        if now.timeIntervalSince(interaction.lastTapTimestamp) < 0.30 {
             // Double-tap zoom in progress — cancel/revert any pin from tap 1.
-            pendingTapTask?.cancel()
-            pendingTapTask = nil
-            lastTapTimestamp = now
-            if now.timeIntervalSince(lastCommittedTapTime) < 0.38 {
-                selectedCoord = previousSelectedCoord
-                store.selectedPlaceName = previousPlaceName
+            interaction.pendingTapTask?.cancel()
+            interaction.pendingTapTask = nil
+            interaction.lastTapTimestamp = now
+            if now.timeIntervalSince(interaction.lastCommittedTapTime) < 0.38 {
+                selectedCoord = interaction.previousSelectedCoord
+                store.selectedPlaceName = interaction.previousPlaceName
                 store.cancelPendingGeocode()
-                lastCommittedTapTime = .distantPast
+                interaction.lastCommittedTapTime = .distantPast
             }
             return
         }
 
         guard let coord = proxy.convert(globalPoint, from: .global) else { return }
-        lastTapTimestamp = now
-        pendingTapTask?.cancel()
-        pendingTapTask = Task { @MainActor in
+        interaction.lastTapTimestamp = now
+        interaction.pendingTapTask?.cancel()
+        interaction.pendingTapTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled, !isCameraMoving else { return }
-            previousSelectedCoord = selectedCoord
-            previousPlaceName = store.selectedPlaceName
-            lastCommittedTapTime = Date()
+            guard !Task.isCancelled, !interaction.isCameraMoving else { return }
+            interaction.previousSelectedCoord = selectedCoord
+            interaction.previousPlaceName = store.selectedPlaceName
+            interaction.lastCommittedTapTime = Date()
             commitMapTap(coord)
         }
     }
 
     private func commitMapTap(_ coord: CLLocationCoordinate2D) {
-        searchTask?.cancel()
+        interaction.searchTask?.cancel()
         isSearching = false
-        hasCenteredInitially = true
+        interaction.hasCenteredInitially = true
         selectedCoord = coord
         searchResults = []
         searchCompleter.suggestions = []
@@ -661,16 +649,16 @@ struct ContentView: View {
             return
         }
 
-        searchTask?.cancel()
+        interaction.searchTask?.cancel()
         isSearching = true
         hasSearchedWithNoResults = false
         searchCompleter.suggestions = []
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
-        if let visibleRegion {
+        if let visibleRegion = interaction.visibleRegion {
             request.region = visibleRegion
         }
-        searchTask = Task { @MainActor in
+        interaction.searchTask = Task { @MainActor in
             let response = try? await MKLocalSearch(request: request).start()
             guard !Task.isCancelled else { return }
             isSearching = false
@@ -681,13 +669,13 @@ struct ContentView: View {
     }
 
     private func selectSuggestion(_ completion: MKLocalSearchCompletion) {
-        searchTask?.cancel()
+        interaction.searchTask?.cancel()
         isSearching = true
         hasSearchedWithNoResults = false
         searchCompleter.suggestions = []
         isSearchFocused = false
         dismissKeyboard()
-        searchTask = Task { @MainActor in
+        interaction.searchTask = Task { @MainActor in
             let resolved = await searchCompleter.resolve(completion)
             guard !Task.isCancelled else { return }
             isSearching = false
@@ -701,7 +689,7 @@ struct ContentView: View {
     }
 
     private func selectSearchResult(_ item: MKMapItem) {
-        searchTask?.cancel()
+        interaction.searchTask?.cancel()
         isSearching = false
         let coord = item.placemark.coordinate
         let name = item.name ?? "Selected Place"
@@ -716,7 +704,7 @@ struct ContentView: View {
     }
 
     private func clearSearchQueryText() {
-        searchTask?.cancel()
+        interaction.searchTask?.cancel()
         isSearching = false
         searchQuery = ""
         searchResults = []
@@ -726,7 +714,7 @@ struct ContentView: View {
     }
 
     private func clearSearch() {
-        searchTask?.cancel()
+        interaction.searchTask?.cancel()
         isSearching = false
         searchQuery = ""
         searchResults = []
@@ -738,7 +726,7 @@ struct ContentView: View {
     }
 
     private func movePinAndCamera(to coord: CLLocationCoordinate2D, placeName: String? = nil) {
-        hasCenteredInitially = true
+        interaction.hasCenteredInitially = true
         selectedCoord = coord
         store.resolvePlaceName(for: coord, knownName: placeName)
         animateCamera(to: .region(regionForCoordinate(coord)))
@@ -767,4 +755,29 @@ struct ContentView: View {
     private func dismissKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
+}
+
+/// Map gesture and camera bookkeeping that never affects what is drawn.
+///
+/// These values change on every frame while the map is panned or zoomed
+/// (`onMapCameraChange(frequency: .continuous)`). Keeping them in a plain, non-observed
+/// reference type instead of `@State` stops those per-frame writes from invalidating
+/// `ContentView.body`, which would otherwise re-diff the map annotations, search bar,
+/// status pill, and bottom card many times per second during every pan.
+@MainActor
+private final class MapInteractionState {
+    var visibleRegion: MKCoordinateRegion?
+    var hasCenteredInitially = false
+    var pendingTapTask: Task<Void, Never>?
+    var cameraIdleTask: Task<Void, Never>?
+    var searchTask: Task<Void, Never>?
+    var isCameraMoving = false
+    var lastTapTimestamp: Date = .distantPast
+    var lastCommittedTapTime: Date = .distantPast
+    var previousSelectedCoord: CLLocationCoordinate2D?
+    var previousPlaceName: String?
+    var topChromeFrame: CGRect = .zero
+    var floatingControlsFrame: CGRect = .zero
+    var bottomCardFrame: CGRect = .zero
+    var lastUIInteractionTime: Date = .distantPast
 }
